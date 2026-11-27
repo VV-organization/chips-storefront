@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
 import { interactionFrame } from './transitions.mjs';
-import { approvedControl } from './control.mjs';
+import { approvedUI } from './approved-ui.mjs';
 import { compare } from './compare.mjs';
 import { pseudoBounds } from './pseudo-bounds.mjs';
 import { snapshot } from './snapshot.mjs';
@@ -42,7 +42,14 @@ const summary = {
   planned: tasks.length,
   results,
 };
-async function capture(url, s, dir, role, approval) {
+const sameArchive =
+  reference === candidate ||
+  Boolean(
+    process.env.PARITY_CANDIDATE_REF &&
+    process.env.PARITY_REF &&
+    process.env.PARITY_REF === process.env.PARITY_HEAD,
+  );
+async function capture(url, s, dir, role) {
   const intro = s.motionTime !== undefined,
     reveal = s.revealTime !== undefined,
     motion = intro || reveal;
@@ -255,11 +262,20 @@ async function capture(url, s, dir, role, approval) {
       await writeFile(join(dir, label + '.json.gz'), gzipSync(JSON.stringify(data)));
       return { data, png };
     }
-    if (role === 'candidate') approval.resolve(await page.evaluate(approvedControl, { rules, expected }));
     const original = await read(role);
-    if (role === 'candidate') return original;
-    const plan = await approval.promise;
-    const changed = await page.evaluate(approvedControl, { rules, plan, expected });
+    if (sameArchive) return { ...original, control: original };
+    if (role === 'candidate') {
+      try {
+        await page.evaluate(approvedUI, { scene: s, expected });
+        return original;
+      } catch (error) {
+        if (!error.message.includes('Approved UI:')) throw error;
+        return { ...original, violation: error.message.split('\n')[0] };
+      }
+    }
+    // The replay constructs the expected DOM only from the archive and fixed
+    // fixture. A candidate validation failure cannot relax the reference oracle.
+    const changed = await page.evaluate(approvedUI, { scene: s, expected, plan: {} });
     if (!changed) return { ...original, control: original };
     if (s.anchor)
       await page.locator(s.anchor).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
@@ -280,10 +296,9 @@ try {
     await mkdir(dir, { recursive: true });
     const row = { id };
     try {
-      const approval = Promise.withResolvers();
       const pair = await Promise.allSettled([
-        capture(reference, scene, dir, 'reference', approval),
-        capture(candidate, scene, dir, 'candidate', approval).finally(() => approval.resolve({})),
+        capture(reference, scene, dir, 'reference'),
+        capture(candidate, scene, dir, 'candidate'),
       ]);
       for (const [idx, result] of pair.entries())
         if (result.status === 'rejected')
@@ -296,7 +311,8 @@ try {
       const { report, diff } =
         a.control === a || a.control.data === a.data
           ? raw
-          : compare(a.control.data, b.data, a.control.png, b.png, scoped);
+          : compare(a.control.data, b.data, a.control.png, b.png, scoped, true);
+      if (b.violation) report.differences.push({ kind: 'approved-ui', key: scene.route, after: b.violation });
       if (diff) await writeFile(join(dir, 'diff.png'), diff);
       await writeFile(join(dir, 'diff.json.gz'), gzipSync(JSON.stringify(report)));
       Object.assign(row, {

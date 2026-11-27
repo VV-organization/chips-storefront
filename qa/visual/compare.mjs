@@ -32,13 +32,14 @@ function structural(snapshot, key, side, policy) {
       return false;
     });
 }
-export function compare(a, b, pngA, pngB, scopedRules = rules) {
+export function compare(a, b, pngA, pngB, scopedRules = rules, strict = false) {
   const policy = new Map(scopedRules.map((rule) => [rule.id, rule]));
   const differences = [],
     allowed = [];
   const stats = { elements: 0, pseudoPairs: 0, propertyComparisons: 0 };
   const cache = new Map();
   function record(kind, key, before, after, rule) {
+    if (strict) rule = undefined;
     (rule ? allowed : differences).push({ kind, key, before, after, ...(rule ? { rule: rule.id } : {}) });
   }
   for (const key of new Set([...Object.keys(a.nodes), ...Object.keys(b.nodes)])) {
