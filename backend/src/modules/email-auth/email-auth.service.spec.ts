@@ -1,119 +1,80 @@
 import { describe, expect, it } from "vitest";
 
-import type { DatabaseService } from "../../common/database/database.service";
+import { DatabaseService } from "../../common/database/database.service";
+import { NotificationOutboxService } from "../notifications/notification-outbox.service";
 import { SessionsService } from "../sessions/sessions.service";
 import { UsersService } from "../users/users.service";
 import { EmailAuthService } from "./email-auth.service";
 
-function createService() {
-  const database = { isConfigured: () => false } as unknown as DatabaseService;
+async function fixture() {
+  const database = new DatabaseService({ enabled: false, reason: "DATABASE_URL_MISSING" });
   const users = new UsersService(database);
   const sessions = new SessionsService(database);
-  let now = new Date("2026-08-11T12:00:00.000Z");
-  const service = new EmailAuthService(database, users, sessions, {
-    createCode: () => "123456",
-    now: () => now,
-  }, undefined);
-  return {
-    advance: (milliseconds: number) => { now = new Date(now.getTime() + milliseconds); },
-    service,
-    sessions,
-    users,
-  };
+  const notifications = new NotificationOutboxService(database);
+  let now = new Date();
+  const service = new EmailAuthService(database, users, sessions, { createCode: () => "123456", now: () => now }, notifications);
+  const steam = await users.upsertSteamUser({
+    steamId64: "76561198000000001", claimedIdentifier: "https://steamcommunity.com/openid/id/76561198000000001",
+    providerEndpoint: "https://steamcommunity.com/openid/login", responseNonce: "fixture",
+  });
+  const session = await sessions.createSession(steam.id, null);
+  const request = (email = " Buyer@Example.com ") => service.requestChallenge(email, { purpose: "link_email", presentedSessionToken: session.token });
+  const verify = (id: string, token = session.token, code = "123456") => service.verifyChallenge({ challengeId: id, code, presentedSessionToken: token });
+  return { users, sessions, service, steam, session, request, verify, advance: (ms: number) => { now = new Date(now.getTime() + ms); } };
 }
 
 describe("EmailAuthService", () => {
-  it("consumes a correct unexpired OTP once and creates an email-only session", async () => {
-    const { service } = createService();
-    const challenge = await service.requestChallenge(" Buyer@Example.com ");
-
-    const completed = await service.verifyChallenge({
-      challengeId: challenge.id,
-      code: "123456",
-      presentedSessionToken: null,
-    });
-
-    expect(completed.email).toBe("buyer@example.com");
-    expect(completed.sessionToken).toEqual(expect.any(String));
-    await expect(service.verifyChallenge({
-      challengeId: challenge.id,
-      code: "123456",
-      presentedSessionToken: null,
-    })).rejects.toMatchObject({ status: 401 });
+  it("requires a Steam session to request email verification", async () => {
+    const { service, sessions, users } = await fixture();
+    await expect(service.requestChallenge("guest@example.test")).rejects.toMatchObject({ status: 400 });
+    await expect(service.requestChallenge("guest@example.test", { purpose: "link_email", presentedSessionToken: null })).rejects.toMatchObject({ status: 401 });
+    const guest = await users.upsertEmailUser("guest@example.test");
+    const guestSession = await sessions.createSession(guest.id, null);
+    await expect(service.requestChallenge("guest@example.test", { purpose: "link_email", presentedSessionToken: guestSession.token })).rejects.toMatchObject({ status: 403 });
   });
 
-  it("links a verified email to the presented Steam session user", async () => {
-    const { service, sessions, users } = createService();
-    const steamUser = await users.upsertSteamUser({
-      claimedIdentifier: "https://steamcommunity.com/openid/id/76561198000000001",
-      providerEndpoint: "https://steamcommunity.com/openid/login",
-      responseNonce: "2026-08-14T15:00:00Znonce",
-      steamId64: "76561198000000001",
-    });
-    const steamSession = await sessions.createSession(steamUser.id, null);
-    const challenge = await service.requestChallenge(" Buyer@Example.com ", { purpose: "link_email", presentedSessionToken: steamSession.token });
-
-    const completed = await service.verifyChallenge({
-      challengeId: challenge.id,
-      code: "123456",
-      presentedSessionToken: steamSession.token,
-    });
-
-    expect(completed.userId).toBe(steamUser.id);
-    await expect(sessions.authenticate(steamSession.token)).resolves.toBeNull();
-    await expect(users.requireUser(steamUser.id)).resolves.toMatchObject({
-      email: { address: "buyer@example.com", verified: true },
-      steam: { connected: true, steamId64: "76561198000000001" },
+  it("links a normalized email once and rotates the bound Steam session", async () => {
+    const { request, verify, sessions, steam, session, users } = await fixture();
+    const [first, second] = await Promise.all([request(), request()]);
+    expect(first).toEqual(second);
+    const results = await Promise.allSettled([verify(first.id), verify(first.id)]);
+    expect(results.filter(row => row.status === "fulfilled")).toHaveLength(1);
+    await expect(sessions.authenticate(session.token)).resolves.toBeNull();
+    await expect(users.requireUser(steam.id)).resolves.toMatchObject({
+      email: { address: "buyer@example.com", verified: true }, steam: { connected: true },
     });
   });
 
-  it("rejects an expired OTP without creating a customer session", async () => {
-    const { advance, service } = createService();
-    const challenge = await service.requestChallenge("buyer@example.com");
-    advance(10 * 60 * 1000 + 1);
-
-    await expect(service.verifyChallenge({
-      challengeId: challenge.id,
-      code: "123456",
-      presentedSessionToken: null,
-    })).rejects.toMatchObject({ status: 401 });
+  it("rejects an expired OTP", async () => {
+    const { advance, request, verify } = await fixture();
+    const challenge = await request();
+    advance(10 * 60 * 1000);
+    await expect(verify(challenge.id)).rejects.toMatchObject({ status: 401 });
   });
 
-  it("rejects a sixth invalid OTP attempt", async () => {
-    const { service } = createService();
-    const challenge = await service.requestChallenge("buyer@example.com");
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      await expect(service.verifyChallenge({
-        challengeId: challenge.id,
-        code: "000000",
-        presentedSessionToken: null,
-      })).rejects.toMatchObject({ status: 401 });
+  it("rejects a correct code after five failures", async () => {
+    const { session, request, verify } = await fixture();
+    const challenge = await request();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await expect(verify(challenge.id, session.token, "000000")).rejects.toMatchObject({ status: 401 });
     }
-    await expect(service.verifyChallenge({
-      challengeId: challenge.id,
-      code: "123456",
-      presentedSessionToken: null,
-    })).rejects.toMatchObject({ status: 401 });
-  });
-  it("never switches the Steam owner when linking an email that belongs to another account", async () => {
-    const { service, sessions, users } = createService();
-    const emailUser = await users.upsertEmailUser("taken@example.com");
-    const steamUser = await users.upsertSteamUser({ claimedIdentifier:"https://steamcommunity.com/openid/id/76561198000000001", providerEndpoint:"https://steamcommunity.com/openid/login", responseNonce:"fixture", steamId64:"76561198000000001" });
-    const session = await sessions.createSession(steamUser.id,null);
-    const challenge = await service.requestChallenge("taken@example.com", {purpose:"link_email",presentedSessionToken:session.token});
-    await expect(service.verifyChallenge({challengeId:challenge.id,code:"123456",presentedSessionToken:session.token})).rejects.toMatchObject({status:409});
-    expect((await sessions.authenticate(session.token))?.userId).toBe(steamUser.id);
-    expect((await users.requireUser(emailUser.id)).email?.address).toBe("taken@example.com");
-  });
-  it("rejects link verification after logout or replacement of its session", async () => {
-    const { service, sessions, users } = createService();
-    const user = await users.upsertEmailUser("owner@example.com");
-    const session = await sessions.createSession(user.id,null);
-    const challenge = await service.requestChallenge("new@example.com", {purpose:"link_email",presentedSessionToken:session.token});
-    const replacement = await sessions.createSession(user.id,session.token);
-    await expect(service.verifyChallenge({challengeId:challenge.id,code:"123456",presentedSessionToken:replacement.token})).rejects.toMatchObject({status:401});
-    expect((await users.requireUser(user.id)).email?.address).toBe("owner@example.com");
+    await expect(verify(challenge.id)).rejects.toMatchObject({ status: 401 });
   });
 
+  it("keeps existing owners and sessions intact on an email conflict", async () => {
+    const { request, verify, users, sessions, steam, session } = await fixture();
+    const owner = await users.upsertEmailUser("taken@example.com");
+    const challenge = await request("taken@example.com");
+    await expect(verify(challenge.id)).rejects.toMatchObject({ status: 409 });
+    expect((await sessions.authenticate(session.token))?.userId).toBe(steam.id);
+    expect((await users.requireUser(owner.id)).email?.address).toBe("taken@example.com");
+  });
+
+  it("rejects both the old and replacement token after session rotation", async () => {
+    const { request, verify, sessions, steam, session } = await fixture();
+    const challenge = await request();
+    const replacement = await sessions.createSession(steam.id, session.token);
+    await expect(verify(challenge.id)).rejects.toMatchObject({ status: 401 });
+    await expect(verify(challenge.id, replacement.token)).rejects.toMatchObject({ status: 401 });
+  });
 });

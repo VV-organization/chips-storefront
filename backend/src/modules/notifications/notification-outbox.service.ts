@@ -42,7 +42,7 @@ export class NotificationOutboxService {
 
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
 
-  async enqueue(input: NotificationOutboxInput): Promise<NotificationOutboxRecord> {
+  async enqueue(input: NotificationOutboxInput, client: Pick<DatabaseService, "query"> = this.database): Promise<NotificationOutboxRecord> {
     assertRedactedPayload(input.payload);
     const memoryKey = `${input.channel}:${input.idempotencyKey}`;
     if (!this.database.isConfigured()) {
@@ -53,7 +53,7 @@ export class NotificationOutboxService {
       return { ...record, payload: { ...record.payload } };
     }
 
-    const result = await this.database.query<NotificationOutboxRow>(`
+    const result = await client.query<NotificationOutboxRow>(`
       INSERT INTO notification_outbox (channel, event_type, entity_id, idempotency_key, payload)
       VALUES ($1, $2, $3, $4, $5::jsonb)
       ON CONFLICT (channel, idempotency_key) DO UPDATE SET updated_at = notification_outbox.updated_at
@@ -117,6 +117,7 @@ export class NotificationOutboxService {
       if (!record) throw new Error("NOTIFICATION_OUTBOX_NOT_FOUND");
       if(record.status!=="processing"||record.attemptCount!==expectedAttempt)return;
       record.status = "accepted";
+      delete record.payload.otp;
       return;
     }
     await this.database.transaction(async (client) => {
@@ -132,7 +133,7 @@ export class NotificationOutboxService {
       `, [notificationId, row.channel, `${row.idempotency_key}:${row.attempt_count}`, JSON.stringify({ providerMessageId })]);
       await client.query(`
         UPDATE notification_outbox
-        SET status = 'accepted', completed_at = clock_timestamp(), locked_at = NULL, last_error_code = NULL, updated_at = clock_timestamp()
+        SET status = 'accepted', payload=payload-'otp', completed_at = clock_timestamp(), locked_at = NULL, last_error_code = NULL, updated_at = clock_timestamp()
         WHERE id = $1
       `, [notificationId]);
     });

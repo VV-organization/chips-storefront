@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, UseGuards, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
+import { BadRequestException, Body, Controller, ForbiddenException, UseGuards, ServiceUnavailableException, HttpCode, Inject, Post, Req, Res } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { ApiBody, ApiResponse } from "@nestjs/swagger";
 
@@ -13,16 +13,21 @@ function readRecord(value: unknown): Record<string, unknown> {
 
 import { SteamCustomerGuard } from "../sessions/steam-customer.guard";
 import { CustomerSessionGuard } from "../sessions/customer-session.guard";
+import { APP_CONFIG } from "../../config/app-config.module";
+import type { AppConfig } from "../../config/app-config";
+import { SmtpMailClient } from "../notifications/smtp-mail.client";
 @UseGuards(CustomerSessionGuard, SteamCustomerGuard)
 @Controller("auth/email")
 export class EmailAuthController {
-  constructor(@Inject(EmailAuthService) private readonly emailAuth: EmailAuthService, @Inject(SessionsService) private readonly sessions: SessionsService) {}
+  constructor(@Inject(EmailAuthService) private readonly emailAuth: EmailAuthService, @Inject(SessionsService) private readonly sessions: SessionsService,
+    @Inject(APP_CONFIG) private readonly config: AppConfig, @Inject(SmtpMailClient) private readonly mail: SmtpMailClient) {}
 
   @HttpCode(202)
   @Post("challenges")
   @ApiResponse({ status: 202, schema: { type: "object", required: ["id", "resendAvailableAt"], properties: { id: { type: "string" }, resendAvailableAt: { type: "string" } } } })
   @ApiBody({ schema: { type: "object", required: ["email", "purpose"], properties: { email: {type:"string",format:"email"}, purpose:{type:"string",enum:["link_email"]} } } })
   requestChallenge(@Body() body: unknown, @Req() request: Request): Promise<EmailVerificationChallenge> {
+    if (this.config.nodeEnv === "production" && !this.mail.isConfigured()) throw new ServiceUnavailableException("EMAIL_DELIVERY_UNAVAILABLE");
     const email = readRecord(body).email;
     if (typeof email !== "string") throw new BadRequestException("Email is invalid");
     const record = readRecord(body);

@@ -37,11 +37,11 @@ export class SessionsService {
 
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
 
-  async createSession(userId: string, presentedToken: string | null): Promise<CreatedSession> {
-    if (presentedToken) await this.revoke(presentedToken);
+  async createSession(userId: string, presentedToken: string | null, client: Pick<DatabaseService, "query"> = this.database): Promise<CreatedSession> {
+    if (presentedToken) await this.revoke(presentedToken, client);
     const token = createOpaqueToken();
     if (this.database.isConfigured()) {
-      await this.database.query(
+      await client.query(
         `
           INSERT INTO user_sessions (
             user_id,
@@ -100,9 +100,9 @@ export class SessionsService {
     return { sessionId: session.id, userId: session.userId };
   }
 
-  async revoke(token: string): Promise<void> {
+  async revoke(token: string, client: Pick<DatabaseService, "query"> = this.database): Promise<void> {
     if (this.database.isConfigured()) {
-      await this.database.query(
+      await client.query(
         `
           UPDATE user_sessions
           SET revoked_at = clock_timestamp()

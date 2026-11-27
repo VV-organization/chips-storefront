@@ -111,12 +111,12 @@ export class UsersService {
     return next;
   }
 
-  async upsertEmailUser(emailInput: string, targetUserId?: string): Promise<CustomerUser> {
+  async upsertEmailUser(emailInput: string, targetUserId?: string, linkTransaction?: Pick<DatabaseService, "query">): Promise<CustomerUser> {
     const email = normalizeEmail(emailInput);
     if (this.database.isConfigured()) {
       if (targetUserId !== undefined) {
-        await this.requireUser(targetUserId);
-        await this.database.transaction(async (client) => {
+        const link = async (client: Pick<DatabaseService, "query">) => {
+          await this.requireUser(targetUserId, client);
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`email:${email}`]);
           await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`email-owner:${targetUserId}`]);
           const prior = await client.query<{email:string}>("SELECT email FROM email_identities WHERE user_id=$1",[targetUserId]);
@@ -133,8 +133,9 @@ export class UsersService {
           }
           const linked = await client.query<{user_id:string}>(`INSERT INTO email_identities (email,user_id,verified_at) VALUES ($1,$2,clock_timestamp()) ON CONFLICT (email) DO UPDATE SET verified_at=clock_timestamp(),updated_at=clock_timestamp() WHERE email_identities.user_id=EXCLUDED.user_id RETURNING user_id`, [email,targetUserId]);
           if (!linked.rows[0]) throw new ConflictException({code:"EMAIL_ALREADY_LINKED", message:"Эта почта привязана к другому аккаунту"});
-        });
-        return this.requireUser(targetUserId);
+          return this.requireUser(targetUserId, client);
+        };
+        return linkTransaction ? link(linkTransaction) : this.database.transaction(link);
       }
       const userId = `user_email_${createHash("sha256").update(email, "utf8").digest("hex").slice(0, 32)}`;
       const result = await this.database.transaction(async (client) => {
@@ -204,9 +205,9 @@ export class UsersService {
     return next;
   }
 
-  async requireUser(userId: string): Promise<CustomerUser> {
+  async requireUser(userId: string, client: Pick<DatabaseService, "query"> = this.database): Promise<CustomerUser> {
     if (this.database.isConfigured()) {
-      const result = await this.database.query<{ id: string; steam_id64: string | null; email: string | null }>(
+      const result = await client.query<{ id: string; steam_id64: string | null; email: string | null }>(
         `
           SELECT users.id, users.steam_id64, email_identities.email
           FROM users

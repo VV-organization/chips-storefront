@@ -1,6 +1,6 @@
 import request from "supertest";
 import { APP_CONFIG } from "../../config/app-config.module";
-import { loadAppConfig } from "../../config/app-config";
+import { type AppConfig, loadAppConfig } from "../../config/app-config";
 import { CUSTOMER_SESSION_COOKIE } from "../sessions/session-cookies";
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -15,6 +15,29 @@ describe.skipIf(!databaseUrl)('durable email ownership binding',()=>{
   let app:INestApplication;let pool:Pool;
   beforeAll(async()=>{process.env.DATABASE_URL=databaseUrl;pool=new Pool({connectionString:databaseUrl});app=(await Test.createTestingModule({imports:[AppModule]}).overrideProvider(APP_CONFIG).useValue(loadAppConfig({...process.env, NODE_ENV:"test", ARCO_PAY_PROVIDER_MODE:"fake", SIH_STEAM_REFILL_API_KEY_FILE:__filename, CHIPS_PAYMENTS_ENABLED:"true",CHIPS_FULFILLMENT_ENABLED:"true"})).overrideProvider(EmailAuthRuntimeProvider).useValue({createCode:()=> '123456',now:()=>new Date()}).compile()).createNestApplication();await app.init();});
   afterAll(async()=>{await app.close();await pool.end();delete process.env.DATABASE_URL;});
+  it('returns 503 before persisting a challenge when production SMTP is unconfigured', async () => {
+    const config = app.get<AppConfig>(APP_CONFIG);
+    const users = app.get(UsersService);
+    const sessions = app.get(SessionsService);
+    const user = await users.upsertSteamUser({
+      steamId64: '76561198000000202', claimedIdentifier: 'https://steamcommunity.com/openid/id/76561198000000202',
+      providerEndpoint: 'https://steamcommunity.com/openid/login', responseNonce: 'fixture',
+    });
+    const session = await sessions.createSession(user.id, null);
+    const server = app.getHttpServer() as Parameters<typeof request>[0];
+    const original = config.nodeEnv;
+    try {
+      config.nodeEnv = 'production';
+      await request(server).post('/auth/email/challenges')
+        .set('Cookie', `${CUSTOMER_SESSION_COOKIE}=${session.token}`)
+        .set('x-csrf-token', sessions.createCsrfToken(session.token))
+        .send({ email: 'unconfigured@example.test', purpose: 'link_email' }).expect(503);
+    } finally {
+      config.nodeEnv = original;
+    }
+    const stored = await pool.query("SELECT id FROM email_verification_challenges WHERE email='unconfigured@example.test'");
+    expect(stored.rows).toEqual([]);
+  });
   it('persists linking purpose, rejects foreign email and keeps the original session',async()=>{
     const users=app.get(UsersService);const sessions=app.get(SessionsService);const email=app.get(EmailAuthService);
     const oldOwner=await users.upsertSteamUser({steamId64:'76561198000000201',claimedIdentifier:'https://steamcommunity.com/openid/id/76561198000000201',providerEndpoint:'https://steamcommunity.com/openid/login',responseNonce:'fixture'});
