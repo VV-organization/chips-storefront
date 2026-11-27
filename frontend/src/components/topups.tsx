@@ -12,14 +12,15 @@ function usePayment(kind:'top-up'|'steam-refill',returnToCart=false){
   const shop=useShop(),router=useRouter(),lock=useRef(false);
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const [changedQuote,setChangedQuote]=useState<{signature:string;quote:PaymentQuote}|null>(null);
+  const capability=kind==='top-up'?'walletTopUpEnabled':shop.user?'steamRefillEnabled':'guestSteamRefillEnabled';
+  const available=shop.config && shop.config.paymentMethods.length>0 && shop.config.capabilities[capability];
   async function start(body:object,total:number){
     if(lock.current)return;
     setMessage('');
+    if(!available){setMessage('Пополнение временно недоступно. Попробуйте позже.');return;}
     if(shop.sessionLoading){setMessage('Проверяем сессию. Повторите через несколько секунд.');return;}
     if(shop.sessionError){shop.refreshSession();setMessage('Обновляем данные сессии. Повторите через несколько секунд.');return;}
     if(kind==='top-up'&&!shop.user?.steam.connected){shop.login();return;}
-    const enabled=kind==='top-up'?shop.config?.capabilities.walletTopUpEnabled:shop.user?shop.config?.capabilities.steamRefillEnabled:shop.config?.capabilities.guestSteamRefillEnabled;
-    if(!enabled){setMessage('Пополнение временно недоступно. Попробуйте позже.');return;}
     lock.current=true;setBusy(true);
     try{
       const context=await paymentContext(shop.user?{id:shop.user.id,csrf:shop.csrf}:null);
@@ -44,7 +45,7 @@ function usePayment(kind:'top-up'|'steam-refill',returnToCart=false){
     finally{lock.current=false;setBusy(false);}
   }
   const clear=()=>{setChangedQuote(null);setMessage('');};
-  return {start,message,setMessage,busy,clear};
+  return {start,message,setMessage,busy,clear,unavailable:available===false};
 }
 
 export function BalanceForm({initialAmount='1 000',returnToCart=false}:{initialAmount?:string;returnToCart?:boolean}){
@@ -53,7 +54,10 @@ export function BalanceForm({initialAmount='1 000',returnToCart=false}:{initialA
   const minor=parseAmount(amount,10);
   const minimum=shop.config?.walletTopUp.minimumCoinMinor??1700;
   const methods=shop.config?.paymentMethods??[];
-  const methodLabel=methods.length===1?(methods[0]==='sbp'?'СБП':'Банковская карта'):'Банковская карта или СБП';
+  const methodLabel=!shop.config?'—'
+    :payment.unavailable?'Нет доступных способов оплаты'
+    :methods.length===1?(methods[0]==='sbp'?'СБП':'Банковская карта')
+    :'Банковская карта или СБП';
   function select(value:string){setAmount(value);payment.clear();}
   return <form onSubmit={e=>{
     e.preventDefault();
@@ -65,7 +69,7 @@ export function BalanceForm({initialAmount='1 000',returnToCart=false}:{initialA
     <div className="amount-presets">{[500,1000,2500,5000].map(n=><button disabled={payment.busy} type="button" key={n} className={minor===n*100?'selected':''} onClick={()=>select(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div>
     <div className="payment-choice topup-options"><p>{methodLabel}</p></div></div>
     <div className="topup-total"><span>К оплате</span><strong>{minor===null?'—':formatMinor(chipsToRub(minor))} ₽</strong></div>
-    <div className="topup-form-action"><button className="button primary full" type="submit" disabled={payment.busy}>{payment.busy?'Готовим платёж…':'Пополнить баланс'} <Icon name="arrow"/></button>{payment.message&&<p className="form-message" role="status">{payment.message}</p>}</div>
+    <div className="topup-form-action"><button className="button primary full" type="submit" disabled={payment.busy}>{payment.busy?'Готовим платёж…':'Пополнить баланс'}{payment.unavailable?' — недоступно':<Icon name="arrow"/>}</button>{payment.message&&<p className="form-message" role="status">{payment.message}</p>}</div>
   </form>;
 }
 
@@ -87,7 +91,7 @@ export function SteamForm(){
     <div className="topup-options"><label className="field-label" htmlFor={id+'email'}>Почта для чека</label><input className="text-input" id={id+'email'} type="email" autoComplete="email" disabled={payment.busy} required maxLength={254} value={email} onChange={e=>{payment.clear();setContact(e.target.value);}}/>
     <dl className="steam-summary"><div><dt>На Steam</dt><dd>{quote?formatMinor(quote.amount):'—'} ₽</dd></div><div><dt>Комиссия <span className="pink">5%</span></dt><dd>{quote?formatMinor(quote.fee):'—'} ₽</dd></div></dl></div></div>
     <div className="topup-total"><span>К оплате</span><strong>{quote?formatMinor(quote.total):'—'} ₽</strong></div>
-    <div className="topup-form-action"><button className="button primary full" disabled={payment.busy} type="submit">{payment.busy?'Готовим платёж…':'Пополнить Steam'}<Icon name="arrow"/></button>{payment.message&&<p className="form-message" role="status">{payment.message}</p>}</div>
+    <div className="topup-form-action"><button className="button primary full" disabled={payment.busy} type="submit">{payment.busy?'Готовим платёж…':'Пополнить Steam'}{payment.unavailable?' — недоступно':<Icon name="arrow"/>}</button>{payment.message&&<p className="form-message" role="status">{payment.message}</p>}</div>
   </form>;
 }
 export function Topups(){
