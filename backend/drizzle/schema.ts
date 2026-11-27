@@ -668,3 +668,8 @@ export const catalogMetadataItems = pgTable("catalog_metadata_items", {
 		}),
 	primaryKey({ columns: [table.provider, table.game, table.locale, table.marketHashName], name: "catalog_metadata_items_pk"}),
 ]);
+
+export const userFavorites = pgTable("user_favorites", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  ids: text().array().notNull(),
+});
