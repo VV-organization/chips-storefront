@@ -29,12 +29,12 @@ export function* combinations(pools: Product[][]) {
   }
 }
 
-export function recombine(products: Product[], chosen: Product[], locked: boolean[], budget: string): Product[] | null {
+export function recombine(products: Product[], chosen: (Product | undefined)[], locked: boolean[], budget: string): Product[] | null {
   const limit = parseAmount(budget);
   if (limit === null || limit <= 0 || chosen.length !== slots.length || locked.length !== slots.length) return null;
 
   const pools = slots.map((slot, index) => products
-    .filter(item => item.categoryId === slot && hasLiveOffer(item) && (!locked[index] || item.id === chosen[index].id))
+    .filter(item => item.categoryId === slot && hasLiveOffer(item) && (!locked[index] || item.id === chosen[index]?.id))
     .sort((a, b) => a.priceMinor - b.priceMinor));
 
   // Return the next affordable combination after the selection, wrapping at the end.
@@ -44,7 +44,7 @@ export function recombine(products: Product[], chosen: Product[], locked: boolea
     if (sumPrices(bundle.map(item => item.priceMinor)).rub > limit) continue;
     if (foundCurrent) return bundle;
     first ??= bundle;
-    foundCurrent = bundle.every((item, index) => item.id === chosen[index].id);
+    foundCurrent = bundle.every((item, index) => item.id === chosen[index]?.id);
   }
   return first;
 }
