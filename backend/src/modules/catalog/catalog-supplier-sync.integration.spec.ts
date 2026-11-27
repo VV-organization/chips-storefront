@@ -253,6 +253,75 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
     expect(result.rows[0]?.count).toBe(100);
   });
 
+  it("resumes nine independently verified delistings across retries and a worker restart", async () => {
+    const stock = Array.from({ length: 100 }, (_, i) => ({
+      game: "cs2" as const, marketHashName: `Reconcile ${i}`, availableQuantity: 1, imageUrl: null, priceMicrousd: 10n,
+    }));
+    let feed = stock;
+    const lookups: string[] = [];
+    const client = {
+      getItems: () => Promise.resolve(feed),
+      getMinimumItem: ({ marketHashName }: { marketHashName: string }) => {
+        lookups.push(marketHashName);
+        return Promise.resolve(null);
+      },
+    };
+    const sync = () => app.get(CatalogSupplierSyncService).syncSihGame({ game: "cs2", client });
+    const first = await sync();
+    feed = stock.slice(0, 91);
+    await expect(sync()).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    expect(lookups).toHaveLength(0);
+    await expect(sync()).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    expect(lookups).toHaveLength(8);
+    const before = await pool.query<{ active: number }>("SELECT count(*)::int AS active FROM supplier_listings WHERE active");
+    expect(before.rows[0]?.active).toBe(100);
+    expect((await app.get(CatalogSupplierSyncService).getPublicationFreshness("cs2")).supplierObservedAt).toBe(first.observedAt);
+    await app.close();
+    app = await createApp();
+    feed = feed.map(item => ({ ...item, priceMicrousd: 12n }));
+    const final = await sync();
+    expect(final.rowCount).toBe(91);
+    expect(lookups).toEqual(stock.slice(91).map(item => item.marketHashName));
+    const after = await pool.query<{ active: number; unavailable: number }>(
+      "SELECT count(*) FILTER (WHERE active AND price_microusd=12)::int AS active, count(*) FILTER (WHERE NOT active)::int AS unavailable FROM supplier_listings",
+    );
+    expect(after.rows[0]).toEqual({ active: 91, unavailable: 9 });
+  });
+
+  it("discards in-flight confirmations when a different set of the same size disappears", async () => {
+    const sync = app.get(CatalogSupplierSyncService);
+    const rows = Array.from({ length: 12 }, (_, index) => ({
+      game: "cs2" as const, marketHashName: `Shifting ${index}`, availableQuantity: 1, imageUrl: null, priceMicrousd: 10n,
+    }));
+    const original = rows.slice(0, 3);
+    const changed = rows.slice(1, 4);
+    const run = (day: number, feed: typeof rows, lookup: () => Promise<null>) =>
+      sync.syncSihGame({
+        game: "cs2", observedAt: new Date(Date.UTC(2026, 1, day)),
+        client: { getItems: () => Promise.resolve(feed), getMinimumItem: lookup },
+      });
+    const absent = () => Promise.resolve(null);
+    const initial = await run(1, rows, absent);
+    await expect(run(2, original, absent)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const slow = run(3, original, async () => { started(); await gate; return null; });
+    await waiting;
+    let calls = 0;
+    const verify = () => { calls++; return Promise.resolve(null); };
+    await expect(run(4, changed, verify)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    expect(calls).toBe(0);
+    release();
+    await expect(slow).rejects.toThrow("CATALOG_SYNC_STALE");
+    await expect(run(5, changed, verify)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    expect(calls).toBe(8);
+    expect((await sync.getPublicationFreshness("cs2")).supplierObservedAt).toBe(initial.observedAt);
+    expect((await run(6, changed, verify)).rowCount).toBe(3);
+    expect(calls).toBe(9);
+  });
+
   it("rejects unsupported games before contacting SIH", async () => {
     const sync = app.get(CatalogSupplierSyncService);
     await expect(sync.syncSihGame({game: "dota2" as never, client: {getItems: () => Promise.reject(new Error("unexpected supplier call"))}})).rejects.toThrow("CATALOG_GAME_UNSUPPORTED");

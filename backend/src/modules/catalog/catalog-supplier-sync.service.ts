@@ -1,3 +1,4 @@
+import { finishDelistingCheck, prepareDelistingCheck } from "./catalog-delisting.repository";
 import { lockCatalogGame, readCatalogFreshness, type CatalogTransaction } from "./catalog-publication.repository";
 import { normalizeSkin } from "./catalog-normalization";
 import { Inject, Injectable } from "@nestjs/common";
@@ -31,21 +32,6 @@ export type SyncSihGameCommand = {
   observedAt?: Date;
 };
 
-// Limit point checks per feed. A large omission retries from the next bulk feed.
-const maxDelistingLookups = 8;
-
-async function missingInStock(db: CatalogTransaction, game: CatalogGame, received: string[]) {
-  const result = await db.query<{ market_hash_name: string }>(
-    `SELECT market_hash_name FROM supplier_listings
-     WHERE supplier = 'sih' AND game = $1 AND active AND available_quantity > 0
-       AND NOT (market_hash_name = ANY($2::text[]))
-     ORDER BY market_hash_name LIMIT $3`,
-    [game, received, maxDelistingLookups + 1],
-  );
-  if (result.rows.length > maxDelistingLookups) throw new Error("CATALOG_SYNC_INCOMPLETE");
-  return result.rows.map(row => row.market_hash_name);
-}
-
 function assertObservedAt(value: Date): Date {
   if (!Number.isFinite(value.getTime())) throw new Error("CATALOG_SYNC_OBSERVED_AT_INVALID");
   return value;
@@ -76,25 +62,20 @@ export class CatalogSupplierSyncService {
     if (items.some((item) => item.game !== command.game)) throw new Error("CATALOG_SYNC_GAME_MISMATCH");
 
     const received = [...new Set(items.map(item => item.marketHashName))];
-    const confirmed = new Set<string>();
-    if (command.client.getMinimumItem) {
-      // Network requests run outside the game lock. Check coverage again under the lock.
-      for (const marketHashName of await missingInStock(this.database, command.game, received)) {
-        const detail = await command.client.getMinimumItem({ game: command.game, marketHashName });
-        if (detail !== null && (detail.game !== command.game || detail.marketHashName !== marketHashName || detail.availableQuantity !== 0)) {
-          throw new Error("CATALOG_SYNC_INCOMPLETE");
-        }
-        confirmed.add(marketHashName);
+    const check = await this.database.transaction(async tx => {
+      await lockCatalogGame(tx, command.game);
+      return prepareDelistingCheck(tx, command.game, observedAt, received);
+    });
+    for (const marketHashName of check.batch) {
+      if (!command.client.getMinimumItem) throw new Error("CATALOG_SYNC_INCOMPLETE");
+      const detail = await command.client.getMinimumItem({ game: command.game, marketHashName });
+      if (detail !== null && (detail.game !== command.game || detail.marketHashName !== marketHashName || detail.availableQuantity !== 0)) {
+        throw new Error("CATALOG_SYNC_INCOMPLETE");
       }
     }
-    return this.database.transaction(async (tx) => {
+    const result = await this.database.transaction(async (tx): Promise<CatalogSupplierSyncResult | null> => {
       await lockCatalogGame(tx, command.game);
-      const freshness = await readCatalogFreshness(tx, command.game);
-      if (freshness.supplierObservedAt && new Date(freshness.supplierObservedAt) >= observedAt) {
-        throw new Error("CATALOG_SYNC_STALE");
-      }
-      const missing = await missingInStock(tx, command.game, received);
-      if (missing.some(name => !confirmed.has(name))) throw new Error("CATALOG_SYNC_INCOMPLETE");
+      if (!await finishDelistingCheck(tx, command.game, observedAt, check)) return null;
       const run = await tx.query<{ id: string }>(
         `
           INSERT INTO catalog_sync_runs (
@@ -108,7 +89,7 @@ export class CatalogSupplierSyncService {
           VALUES ('sih', $1, 'promoted', $2, clock_timestamp(), $3, $4::jsonb)
           RETURNING id
         `,
-        [command.game, observedAt, items.length, JSON.stringify({ previousObservedAt: freshness.supplierObservedAt, distinctListingCount: received.length, confirmedDelistings: missing })],
+        [command.game, observedAt, items.length, JSON.stringify({ previousRunId: check.generation, distinctListingCount: received.length, confirmedDelistings: check.missing })],
       );
       const runId = run.rows[0]?.id;
       if (runId === undefined) throw new Error("CATALOG_SYNC_RUN_NOT_STORED");
@@ -172,6 +153,8 @@ export class CatalogSupplierSyncService {
         status: "promoted",
       };
     });
+    if (!result) throw new Error("CATALOG_SYNC_INCOMPLETE");
+    return result;
   }
 
   getPublicationFreshness(game: CatalogGame) {
