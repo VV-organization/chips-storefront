@@ -38,8 +38,19 @@ function Status({id}:{id:string}){
     void load(revision>0);
     return ()=>{controller.abort();clearTimeout(timer);};
   },[valid,id,csrf,sessionLoading,revision,router,refreshWallet]);
+  async function resume(){
+    setBusy(true);setMessage('');
+    try{
+      const current=await readPayment(id,true,csrf);
+      if(current.id!==id)throw new Error('Invalid payment');
+      setPayment(current);
+      if(current.canPay&&current.paymentStatus==='checkout_pending'&&current.checkoutUrl)openCheckout(id,current.checkoutUrl);
+      else setRevision(n=>n+1);
+    }catch{setMessage('Не удалось проверить возможность оплаты. Повторите запрос.');}
+    finally{setBusy(false);}
+  }
   return <div className="page-container account-page"><div className="page-heading"><h1>Статус платежа</h1></div><section className="account-panel" aria-live="polite">
-    {!valid?<p>Не указан номер платежа.</p>:<>{payment?<><h2>{paymentLabel(payment.paymentStatus,payment.purpose,payment.fulfillmentStatus,payment.failureReason)}</h2><p>{formatMinor(payment.fiatAmountMinor)} ₽</p>{payment.steamLogin&&<p>Логин Steam: {payment.steamLogin}</p>}{payment.canPay&&payment.paymentStatus==='checkout_pending'&&payment.checkoutUrl&&<button className="button primary" onClick={()=>{try{openCheckout(id,payment.checkoutUrl!);}catch{setMessage('Не удалось открыть страницу оплаты.');}}}>Перейти к оплате</button>}</>:!message&&<p>Проверяем платёж…</p>}
+    {!valid?<p>Не указан номер платежа.</p>:<>{payment?<><h2>{paymentLabel(payment.paymentStatus,payment.purpose,payment.fulfillmentStatus,payment.failureReason)}</h2><p>{formatMinor(payment.fiatAmountMinor)} ₽</p>{payment.steamLogin&&<p>Логин Steam: {payment.steamLogin}</p>}{payment.canPay&&payment.paymentStatus==='checkout_pending'&&payment.checkoutUrl&&<button className="button primary" disabled={busy} onClick={()=>void resume()}>Перейти к оплате</button>}</>:!message&&<p>Проверяем платёж…</p>}
     {message&&<p className="form-message">{message}</p>}<button className="text-link" disabled={busy||sessionLoading} onClick={()=>setRevision(n=>n+1)}>Обновить статус</button></>}
     <p><Link href="/cart" className="text-link">Вернуться в корзину</Link></p><Link href="/account?tab=transactions" className="text-link">История операций</Link>
   </section></div>;

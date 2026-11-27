@@ -3,6 +3,7 @@ import type {CatalogApiProduct} from './catalog-adapter';
 export type Customer = {id: string; steam: {connected: boolean; steamId64?: string}; email?: {address: string; verified: boolean}};
 export type Wallet = {availableCoinMinor: number; heldCoinMinor: number};
 export type StoreConfig = {
+  paymentMethods: ('card'|'sbp')[];
   walletTopUp: {minimumCoinMinor: number; maximumCoinMinor: number; stepCoinMinor: number};
   capabilities: {guestSteamRefillEnabled: boolean; steamRefillEnabled: boolean; walletTopUpEnabled: boolean; checkoutEnabled: boolean};
 };

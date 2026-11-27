@@ -51,6 +51,8 @@ export function BalanceForm({initialAmount='1 000',returnToCart=false}:{initialA
   const [amount,setAmount]=useState(initialAmount),payment=usePayment('top-up',returnToCart);
   const minor=parseAmount(amount,10);
   const minimum=shop.config?.walletTopUp.minimumCoinMinor??1700;
+  const methods=shop.config?.paymentMethods??[];
+  const methodLabel=methods.length===1?(methods[0]==='sbp'?'СБП':'Банковская карта'):'Банковская карта или СБП';
   function select(value:string){setAmount(value);payment.clear();}
   return <form onSubmit={e=>{
     e.preventDefault();
@@ -60,7 +62,7 @@ export function BalanceForm({initialAmount='1 000',returnToCart=false}:{initialA
   }}>
     <div className="topup-form-body"><div className="topup-amount"><label className="field-label" htmlFor={id}>Сколько Chips зачислить</label><div className="money-input"><input id={id} value={amount} disabled={payment.busy} inputMode="decimal" maxLength={16} onChange={e=>select(e.target.value)} required/><span>Chips</span></div></div>
     <div className="amount-presets">{[500,1000,2500,5000].map(n=><button disabled={payment.busy} type="button" key={n} className={minor===n*100?'selected':''} onClick={()=>select(String(n))}>{n.toLocaleString('ru-RU')}</button>)}</div>
-    <div className="payment-choice topup-options"><p>Банковская карта или СБП</p></div></div>
+    <div className="payment-choice topup-options"><p>{methodLabel}</p></div></div>
     <div className="topup-total"><span>К оплате</span><strong>{minor===null?'—':formatMinor(chipsToRub(minor))} ₽</strong></div>
     <div className="topup-form-action"><button className="button primary full" type="submit" disabled={payment.busy}>{payment.busy?'Готовим платёж…':'Пополнить баланс'} <Icon name="arrow"/></button>{payment.message&&<p className="form-message" role="status">{payment.message}</p>}</div>
   </form>;
