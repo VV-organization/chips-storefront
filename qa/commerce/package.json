@@ -1,0 +1,8 @@
+{
+  "name": "chips-commerce-acceptance",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "test": "playwright test", "fixture": "node server.mjs" },
+  "dependencies": { "playwright": "1.64.1" }
+}
