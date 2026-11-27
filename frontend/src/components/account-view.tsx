@@ -38,7 +38,7 @@ function Orders({owner,recent=false}:{owner:string;recent?:boolean}){
   const result=useResource<{orders:Order[]}>('/orders/me',owner);
   if(result.failed)return <Retry reload={result.reload}/>;
   if(!result.data)return <p role="status">Загружаем покупки…</p>;
-  if(!result.data.orders.length)return <EmptyHistory text="Покупок пока нет."/>;
+  if(!result.data.orders.length)return <EmptyHistory text={recent?"Покупок пока нет.":"Покупок пока нет. Здесь появятся состав и статус заказов."}/>;
   return (recent?result.data.orders.slice(0,3):result.data.orders).map(order=><article className="account-panel" key={order.id}>
     <h3>Заказ {order.id}</h3><p>{new Date(order.createdAt).toLocaleString('ru-RU')} · {stages[order.status]??'В обработке'}</p>
     <Price minor={order.totalCoinMinor}/><ul>{order.lines.map(item=><li key={item.id}>{item.title} · {stages[item.fulfillmentStage]??'В обработке'}</li>)}</ul>
