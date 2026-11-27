@@ -116,13 +116,13 @@ test('home replays seven ordered answers, receipt fields and the two guaranteed 
 });
 const sidebar = '<aside class="account-sidebar"><span class="steam-id">Не подключён</span></aside>';
 test('account overview binds the Steam identity, available balance, email action and trade link', async () => {
-  const html = sidebar + `<div class="account-tab-overview"><section class="account-balance"><span class="price-main">0 <small>Chips</small></span><small class="price-rub">≈ 0 ₽</small></section>
+  const html = sidebar + `<div class="account-tab-overview"><section class="account-balance"><span class="price-main">0 <small>Chips</small></span><small class="price-rub">≈ <!-- -->0<!-- --> ₽</small></section>
     <section class="account-panel trade-panel"><form class="trade-form"><a class="text-link" href="https://steamcommunity.com/my/tradeoffers/privacy">Где найти trade-URL</a></form></section>
     <section class="account-panel recent-panel"><div class="panel-heading"><button class="text-link">Все покупки ${arrow}</button></div></section></div>`;
   await verify(html, {route:'/account', auth:true, funds:1700}, {}, async (page, rejects) => {
     assert.equal(await page.locator('.steam-id').textContent(), '76561198000000001');
     assert.equal(await page.locator('.price-main').textContent(), '17 Chips');
-    assert.equal(await page.locator('.price-rub').textContent(), '≈ 10 ₽');
+    assert.deepEqual(await page.locator('.price-rub').evaluate(el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.data)), ['≈ ', '10', ' ₽']);
     assert.equal(await page.getByRole('button', {name:'Подтвердить почту'}).count(), 1);
     await rejects('.trade-form a', e => { e.href = '/cart'; });
     await rejects('.trade-panel + section button', e => { e.disabled = true; });

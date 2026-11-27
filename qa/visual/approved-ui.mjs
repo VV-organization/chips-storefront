@@ -19,7 +19,7 @@ export function approvedUI({ plan, expected = {}, scene }) {
   function labelText(el, value) {
     const words = [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE && n.data.trim());
     assert(words.length === 1, 'expected one text label in ' + el.localName);
-    if (replay) words[0].data = words[0].data.replace(words[0].data.trim(), value);
+    if (replay && words[0].data.trim() !== value) words[0].data = words[0].data.replace(words[0].data.trim(), value);
     assert(words[0].data.trim() === value, 'expected label ' + value);
   }
   function element(tag, cls, content) {
@@ -205,7 +205,12 @@ export function approvedUI({ plan, expected = {}, scene }) {
         labelText(price, format(funds));
         textIs(one(price, ':scope > small'), 'Chips');
         const fiat = one(overview, '.account-balance .price-rub');
-        if (replay) fiat.textContent = '≈ ' + format(rub(funds)) + ' ₽';
+        if (replay && funds !== 0) {
+          // Price renders the prefix, amount and currency in separate text runs.
+          const number = [...fiat.childNodes].find(n => n.nodeType === Node.TEXT_NODE && n.data === '0');
+          assert(number, 'archive ruble amount text');
+          number.data = format(rub(funds));
+        }
         textIs(fiat, '≈ ' + format(rub(funds)) + ' ₽');
         exactLink(trade, '.trade-form > a.text-link', 'https://steamcommunity.com/my/tradeoffers/privacy');
         if (replay) {
