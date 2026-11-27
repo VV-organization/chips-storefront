@@ -1,66 +1,111 @@
 'use client';
 
-import {useEffect,useRef} from 'react';
+import { useEffect, useRef } from 'react';
 
-let played=false;
+const duration = 2400;
+const plateEase = 'cubic-bezier(.76,0,.24,1)';
+const interruptEvents = ['pointerdown', 'wheel', 'touchstart', 'keydown', 'resize', 'scroll', 'pagehide'] as const;
+let introSeen = false;
 
-export function BrandIntro(){
- const ref=useRef<HTMLDivElement>(null);
- useEffect(()=>{
-  const root=ref.current;
-  const target=document.querySelector<HTMLElement>('.site-header .wordmark');
-  const motion=matchMedia('(prefers-reduced-motion: reduce)');
-  if(!root)return;
-  if(!target||played||location.hash||scrollY>24||motion.matches){root.dataset.state='done';return;}
-  const animations:Animation[]=[];
-  let frame=0;
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  function finish(reveal=true){
-   cancelAnimationFrame(frame);
-   root!.removeAttribute('data-playing');
-   root!.dataset.state=reveal?'done':'pending';
-   document.body.removeAttribute('data-brand-intro');
-   animations.forEach(animation=>animation.cancel());
-   if(timer)clearTimeout(timer);
-  }
-  // Starting on the next frame also makes Strict Mode's setup/cleanup safe.
-  frame=requestAnimationFrame(()=>{
-   played=true;
-   const plate=root.querySelector<HTMLElement>('.brand-intro-plate')!;
-   const word=root.querySelector<HTMLElement>('.brand-intro-word')!;
-   const rect=target.getBoundingClientRect();
-   const width=Math.min(innerWidth*.82,640),height=width*.48;
-   const left=(innerWidth-width)/2,top=(innerHeight-height)/2;
-   const size=width*.29;
-   root.dataset.state='playing';
-   root.dataset.playing='';
-   document.body.dataset.brandIntro='';
-   const timing={duration:2400,fill:'both' as const,easing:'linear'};
-   const ease='cubic-bezier(.76,0,.24,1)';
-   animations.push(plate.animate([
-    {left:`${left}px`,top:`${top+height/2}px`,width:`${width}px`,height:'2px',offset:0,easing:ease},
-    {left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,offset:.25,easing:ease},
-    {left:`${left}px`,top:`${top}px`,width:`${width}px`,height:`${height}px`,offset:.48,easing:ease},
-    {left:`${left}px`,top:`${top+height*.12}px`,width:`${width}px`,height:`${height*.76}px`,offset:.64,easing:ease},
-    {left:`${rect.left-10}px`,top:`${rect.top-8}px`,width:`${rect.width+20}px`,height:`${rect.height+16}px`,background:'#000',offset:.96},
-    {left:`${rect.left-10}px`,top:`${rect.top-8}px`,width:`${rect.width+20}px`,height:`${rect.height+16}px`,background:getComputedStyle(document.body).backgroundColor,offset:1},
-   ],timing));
-   animations.push(word.animate([
-    {fontSize:`${size}px`,offset:0},
-    {fontSize:`${size}px`,offset:.64,easing:ease},
-    {fontSize:getComputedStyle(target).fontSize,offset:.96},
-    {fontSize:getComputedStyle(target).fontSize,offset:1},
-   ],timing));
-   root.querySelectorAll('.brand-intro-letter').forEach((letter,i)=>{
-    animations.push(letter.animate([{transform:'translateY(115%)'},{transform:'translateY(0)'}],{duration:650,delay:380+i*65,easing:'cubic-bezier(.16,1,.3,1)',fill:'both'}));
-   });
-   timer=setTimeout(finish,2400);
+function box(left: number, top: number, width: number, height: number) {
+  return { left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` };
+}
+
+function animateIntro(root: HTMLElement, logo: HTMLElement, animations: Animation[]) {
+  const bounds = logo.getBoundingClientRect();
+  const width = Math.min(innerWidth * 0.82, 640);
+  const height = width * 0.48;
+  const left = (innerWidth - width) / 2;
+  const top = (innerHeight - height) / 2;
+  const expanded = box(left, top, width, height);
+  const collapsed = box(bounds.left - 10, bounds.top - 8, bounds.width + 20, bounds.height + 16);
+  const fontSize = `${width * 0.29}px`;
+  const logoSize = getComputedStyle(logo).fontSize;
+  const timing: KeyframeAnimationOptions = { duration, fill: 'both', easing: 'linear' };
+  const plate = root.querySelector<HTMLElement>('.brand-intro-plate')!;
+  const word = root.querySelector<HTMLElement>('.brand-intro-word')!;
+
+  animations.push(plate.animate([
+    { ...box(left, top + height / 2, width, 2), offset: 0, easing: plateEase },
+    { ...expanded, offset: 0.25, easing: plateEase },
+    { ...expanded, offset: 0.48, easing: plateEase },
+    { ...box(left, top + height * 0.12, width, height * 0.76), offset: 0.64, easing: plateEase },
+    { ...collapsed, background: '#000', offset: 0.96 },
+    { ...collapsed, background: getComputedStyle(document.body).backgroundColor, offset: 1 },
+  ], timing));
+  animations.push(word.animate([
+    { fontSize, offset: 0 },
+    { fontSize, offset: 0.64, easing: plateEase },
+    { fontSize: logoSize, offset: 0.96 },
+    { fontSize: logoSize, offset: 1 },
+  ], timing));
+  root.querySelectorAll('.brand-intro-letter').forEach((letter, index) => {
+    animations.push(letter.animate([{ transform: 'translateY(115%)' }, { transform: 'translateY(0)' }], {
+      duration: 650, delay: 380 + index * 65, easing: 'cubic-bezier(.16,1,.3,1)', fill: 'both',
+    }));
   });
-  function interrupt(){played=true;finish();}
-  const events=['pointerdown','wheel','touchstart','keydown','resize','scroll','pagehide'] as const;
-  events.forEach(event=>window.addEventListener(event,interrupt,{passive:true}));
-  motion.addEventListener('change',interrupt);
-  return()=>{finish(false);events.forEach(event=>window.removeEventListener(event,interrupt));motion.removeEventListener('change',interrupt);};
- },[]);
- return <div ref={ref} className="brand-intro" data-state="pending" aria-hidden="true"><div className="brand-intro-plate"><div className="brand-intro-word">{'chips/'.split('').map((letter,i)=><span className="brand-intro-letter" key={i}>{letter}</span>)}</div></div></div>;
+}
+
+function mountIntro(root: HTMLElement) {
+  const logo = document.querySelector<HTMLElement>('.site-header .wordmark');
+  const preference = matchMedia('(prefers-reduced-motion: reduce)');
+  if (!logo || introSeen || location.hash || scrollY > 24 || preference.matches) {
+    root.dataset.state = 'done';
+    return;
+  }
+
+  const listeners = new AbortController();
+  const animations: Animation[] = [];
+  let timer: number | undefined;
+  const frame = requestAnimationFrame(() => {
+    introSeen = true;
+    root.dataset.state = 'playing';
+    root.dataset.playing = '';
+    document.body.dataset.brandIntro = '';
+    try {
+      animateIntro(root, logo, animations);
+      timer = window.setTimeout(finish, duration);
+    } catch {
+      finish();
+    }
+  });
+
+  function release() {
+    listeners.abort();
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    for (const animation of animations.splice(0)) animation.cancel();
+    delete document.body.dataset.brandIntro;
+    delete root.dataset.playing;
+  }
+
+  function finish() {
+    introSeen = true;
+    release();
+    root.dataset.state = 'done';
+  }
+
+  for (const event of interruptEvents) window.addEventListener(event, finish, { passive: true, signal: listeners.signal });
+  preference.addEventListener('change', finish, { signal: listeners.signal });
+  return () => {
+    release();
+    root.dataset.state = 'pending';
+  };
+}
+
+export function BrandIntro() {
+  const container = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (container.current) return mountIntro(container.current);
+  }, []);
+
+  return (
+    <div ref={container} className="brand-intro" data-state="pending" aria-hidden="true">
+      <div className="brand-intro-plate">
+        <div className="brand-intro-word">
+          {Array.from('chips/', letter => <span className="brand-intro-letter" key={letter}>{letter}</span>)}
+        </div>
+      </div>
+    </div>
+  );
 }
