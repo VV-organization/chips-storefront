@@ -25,3 +25,17 @@ describe('new operations gate', () => {
     expect(gate.canActivate(context('GET','/payments/sessions/example'))).toBe(true);
   });
 });
+
+it('blocks quotes and sessions even when all switches are on without credentials', () => {
+  const config = loadAppConfig({
+    DATABASE_URL: 'postgres://localhost/chips',
+    CHIPS_PAYMENTS_ENABLED: 'true', CHIPS_CHECKOUT_ENABLED: 'true',
+    CHIPS_FULFILLMENT_ENABLED: 'true', GUEST_STEAM_REFILL_ENABLED: 'true',
+    SIH_API_KEY_FILE: '/does-not-exist/sih', SIH_STEAM_REFILL_API_KEY_FILE: '/does-not-exist/refill',
+  });
+  const guard = new CommerceEnabledGuard(config);
+  for (const path of ['/checkout/quotes', '/checkout/cart', '/payments/top-up/quotes',
+    '/payments/top-up/sessions', '/payments/guest/steam-refill/sessions']) {
+    expect(() => guard.canActivate(context('POST',path))).toThrow();
+  }
+});

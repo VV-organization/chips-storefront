@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ArcoPayClient, ArcoPayRequestRejectedError, parseArcoPayPayment } from "./arco-pay.client";
 
 const id = "019eb86c-91b2-7ce0-99f1-0a89a8b7b981";
-const command = { amountMinor: 10000, cancelUrl: "https://frags.test/cancel", failUrl: "https://frags.test/fail", successUrl: "https://frags.test/success", description: "Пополнение", externalId: "topup-1", idempotencyKey: id, buyerEmail: "buyer@example.test" };
+const command = { amountMinor: 10000, cancelUrl: "https://chips.example.test/cancel", failUrl: "https://chips.example.test/fail", successUrl: "https://chips.example.test/success", description: "Пополнение", externalId: "topup-1", idempotencyKey: id, buyerEmail: "buyer@example.test" };
 const order = { OrderId: id, MerchantOrderId: "topup-1", ShopId: 1581, Amount: 10000, Currency: "RUB", Status: "CREATED" };
 const payload = (patch = {}) => ({ Response: { Success: true }, Order: { ...order, ...patch } });
 const response = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -14,8 +14,8 @@ describe("ArcoPayClient", () => {
   let directory: string;
   let options: { apiKeyFile: string; bearerTokenFile: string; shopId: string; callbackUrl: string };
   beforeEach(async () => {
-    directory = await mkdtemp(join(tmpdir(), "frags-arco-"));
-    options = { apiKeyFile: join(directory, "key"), bearerTokenFile: join(directory, "token"), shopId: "1581", callbackUrl: "https://api.frags.test/payments/webhooks/arco-pay" };
+    directory = await mkdtemp(join(tmpdir(), "chips-arco-"));
+    options = { apiKeyFile: join(directory, "key"), bearerTokenFile: join(directory, "token"), shopId: "1581", callbackUrl: "https://api.chips.example.test/payments/webhooks/arco-pay" };
     await writeFile(options.apiKeyFile, "fixture-api-key\n");
     await writeFile(options.bearerTokenFile, "fixture-bearer-token\n");
   });
@@ -38,6 +38,18 @@ describe("ArcoPayClient", () => {
     expect(requests[0]?.init).toMatchObject({ method: "POST", redirect: "error", headers: { authorization: "Bearer fixture-bearer-token", "x-api-key": "fixture-api-key", "x-req-id": id } });
     expect(requests[0]?.init?.signal).toBeInstanceOf(AbortSignal);
     expect(JSON.parse(requests[0]?.init?.body as string)).toEqual({ MerchantOrderId: "topup-1", Amount: 10000, Currency: "RUB", Type: "PayIn", PaymentTypes: ["IPS"], IsForm: true, LifeTime: 900, Description: "Пополнение", CallbackUrl: options.callbackUrl, RedirectUrl: { SuccessUrl: command.successUrl, FailUrl: command.failUrl }, Buyer: { Email: "buyer@example.test" } });
+  });
+
+  it('requests CARD and IPS together only when both are configured on the terminal', async () => {
+    const client = new ArcoPayClient({
+      ...options, paymentMethods: ["card", "sbp"],
+      fetch: (_url, init) => {
+        if (typeof init?.body !== "string") throw new Error("Missing JSON body");
+        expect(JSON.parse(init.body)).toMatchObject({PaymentTypes:["CARD","IPS"]});
+        return response(payload());
+      },
+    });
+    await client.createHostedCheckout(command);
   });
 
   it.each([{ Amount: 9999 }, { MerchantOrderId: "other" }, { Currency: "USD" }, { ShopId: 9999 }])("rejects a mismatched create response %j", async patch => {
@@ -99,8 +111,8 @@ describe("ArcoPayClient", () => {
   it.each([
     { amountMinor: 0 }, { amountMinor: 1.5 }, { amountMinor: Number.MAX_SAFE_INTEGER + 1 },
     { idempotencyKey: "invalid" }, { externalId: "x".repeat(51) }, { externalId: " " },
-    { description: " " }, { buyerEmail: "invalid" }, { successUrl: "http://frags.test" },
-    { failUrl: "https://a:b@frags.test" }, { cancelUrl: "https://frags.test/#x" },
+    { description: " " }, { buyerEmail: "invalid" }, { successUrl: "http://chips.example.test" },
+    { failUrl: "https://a:b@chips.example.test" }, { cancelUrl: "https://chips.example.test/#x" },
   ])("rejects invalid create inputs before the network %j", async patch => {
     let calls = 0;
     const client = new ArcoPayClient({ ...options, fetch: () => { calls++; return response(payload()); } });

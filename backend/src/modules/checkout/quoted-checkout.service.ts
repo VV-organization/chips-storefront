@@ -3,13 +3,13 @@ import {createHash,randomUUID} from 'node:crypto';
 import {DatabaseService} from '../../common/database/database.service';
 import {normalizeIdempotencyKey} from '../../common/idempotency/idempotency-key';
 import {sumChipsMinor,chipsToRubReferenceMinor} from '../../common/money/chips';
-import {APP_CONFIG} from '../../config/app-config.module';
-import type {AppConfig} from '../../config/app-config';
 import {CartService,type CartClient,type CartDto} from '../cart/cart.service';
 import {CatalogPricingService} from '../catalog/catalog-pricing.service';
 import type {CatalogProductDto} from '../catalog/catalog.types';
 import {QuotesService} from '../quotes/quotes.service';
 import {parseCatalogGame} from '../catalog/catalog-game';
+import {APP_CONFIG} from '../../config/app-config.module';
+import type {AppConfig} from '../../config/app-config';
 import {SihClient} from '../providers/sih/sih.client';
 import {steamAccountId} from '../users/steam-identity';
 import type {EncryptedSteamTradeCredential} from '../users/users.service';
@@ -36,8 +36,8 @@ export class QuotedCheckoutService {
   return {steamId64:row.steam_id64,credential,revision:digest([row.steam_id64,credential])};
  }
  private async assertCurrentPricing(client:CartClient,ids:string[],lock=false){
-  const rows=await client.query<{id:string}>(`SELECT id FROM pricing_settings WHERE scope='sih-skins' AND superseded_at IS NULL ${lock?'FOR SHARE':''}`);
-  if(rows.rows.length!==1||ids.some(id=>id!==rows.rows[0]?.id))throw new ServiceUnavailableException('PRICING_UNAVAILABLE');
+  const rows=await client.query<{id:string;confirmed:boolean}>(`SELECT id,metadata @> '{"confirmedForChips":true}'::jsonb AS confirmed FROM pricing_settings WHERE scope='sih-skins' AND superseded_at IS NULL ${lock?'FOR SHARE':''}`);
+  if(rows.rows.length!==1||(this.config.nodeEnv==='production'&&!rows.rows[0]?.confirmed)||ids.some(id=>id!==rows.rows[0]?.id))throw new ServiceUnavailableException('PRICING_UNAVAILABLE');
  }
  private assertCart(cart:CartDto,version:number){
   if(!Number.isSafeInteger(version)||version<0)throw new BadRequestException('INVALID_CART_VERSION');
@@ -61,8 +61,10 @@ export class QuotedCheckoutService {
     return {product:{...product,price:{currency:price.currency,amountMinor:price.amountMinor,scale:price.scale,display:price.display}},cartRevision:product.priceRevision,supplierCostCapMicrousd:available.priceMicrousd.toString(),pricingSettingId:price.pricingSettingId};
    }));lines.push(...batch);
   }
-  const totalCoinMinor=sumChipsMinor(lines.map(l=>l.product.price.amountMinor));
-  if(totalCoinMinor<=0||totalCoinMinor>999_999_999_999)throw new BadRequestException('CART_TOTAL_OUT_OF_RANGE');
+  let totalCoinMinor: number;
+  try { totalCoinMinor=sumChipsMinor(lines.map(l=>l.product.price.amountMinor)); }
+  catch { throw new BadRequestException('CART_TOTAL_OUT_OF_RANGE'); }
+  if(totalCoinMinor<=0)throw new BadRequestException('CART_TOTAL_OUT_OF_RANGE');
   const issued=await this.quotes.issue<Snapshot>('checkout',{cartVersion:cart.version,recipient,lines,totalCoinMinor},command.userId);
   return {id:issued.id,expiresAt:issued.expiresAt,cartVersion:cart.version,items:lines.map(l=>l.product),totalCoinMinor,totalRubMinor:chipsToRubReferenceMinor(totalCoinMinor),recipient:{steamId64:recipient.steamId64,partner:recipient.credential.partner}};
  }
