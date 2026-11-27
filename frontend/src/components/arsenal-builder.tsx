@@ -27,7 +27,7 @@ export function ArsenalBuilder({ products }: { products: Product[] }) {
         </div>
         <p>
           Оставь любимый скин.
-          <br /> Подбери к нему комплект по бюджету.
+          <br />{' '}Подбери к нему комплект по бюджету.
         </p>
       </div>
       <div className="arsenal-workspace">
