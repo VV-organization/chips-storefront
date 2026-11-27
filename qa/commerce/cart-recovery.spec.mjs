@@ -52,3 +52,27 @@ test('a historical phase-specific skin cannot migrate to a generic item with the
   await missing.getByRole('button',{name:/Удалить/}).click();
   await expect(page.locator('.cart-item')).toHaveCount(0);
 });
+
+test('session renewal preserves the original key after an ambiguous purchase',async({context,page,fixture})=>{
+  await seedCustomer(context);
+  fixture.available=1700;
+  fixture.slugs=[products[0].slug];
+  fixture.trade=true;
+  await page.goto('/cart');
+  fixture.failOnce('/checkout/cart',503,true);
+  await page.getByRole('button',{name:'Купить предметы'}).click();
+  await expect(page.getByText(/Не удалось получить результат покупки/)).toBeVisible();
+  expect(fixture.orders).toHaveLength(1);
+  fixture.failOnce('/checkout/cart',403);
+  const retry=page.getByRole('button',{name:'Проверить результат покупки'});
+  await retry.click();
+  await expect.poll(()=>fixture.reads('POST','/checkout/cart').length).toBe(2);
+  await expect(retry).toBeEnabled();
+  await page.reload();
+  await retry.click();
+  await expect(page.getByRole('heading',{name:'Мои покупки'})).toBeVisible();
+  const attempts=fixture.reads('POST','/checkout/cart');
+  expect(attempts).toHaveLength(3);
+  expect(new Set(attempts.map(attempt=>attempt.key)).size).toBe(1);
+  expect(fixture.orders).toHaveLength(1);
+});
