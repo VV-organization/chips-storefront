@@ -5,9 +5,8 @@ import Link from 'next/link';
 import type { Product } from '@/lib/types';
 import { productHref } from '@/lib/games';
 import { comparison, selectFinish, comparePrices } from '@/lib/skin-compare';
-import { hasLiveOffer } from '@/lib/loadout';
 import { formatMinor } from '@/lib/money';
-import { Price } from './price';
+import { ProductPrice } from './price';
 import { ChoicePanel } from './choice-panel';
 export function SkinCompare({ products }: { products: Product[] }) {
   const [selection, setSelection] = useState({ weapon: '', ids: [] as string[] });
@@ -88,7 +87,7 @@ export function SkinCompare({ products }: { products: Product[] }) {
                   ↗
                 </Link>
               </div>
-              {hasLiveOffer(p) ? <Price minor={p.priceMinor} /> : <div className="price">Недоступно</div>}
+              <ProductPrice product={p} />
               <div className="measure-track">
                 <span style={{ width: `${prices?.widths[i] ?? 0}%` }} />
               </div>
