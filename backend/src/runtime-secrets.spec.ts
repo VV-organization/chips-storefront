@@ -29,7 +29,7 @@ describe("container runtime secrets", () => {
   });
 
   it("supports all provider file interfaces and removes direct secrets from the application environment", async () => {
-    const names = ["STEAM_WEB_API_KEY", "SIH_API_KEY", "SIH_STEAM_REFILL_API_KEY", "ARCO_PAY_API_KEY", "ARCO_PAY_BEARER_TOKEN", "ARCO_PAY_PUBLIC_KEY", "PURELYMAIL_SMTP_PASSWORD", "VV_ADMIN_WEBHOOK_SECRET", "VV_ADMIN_INTEGRATION_SECRET", "ADMIN_API_TOKEN", "SLACK_ORDERS_WEBHOOK_URL"];
+    const names = ["STEAM_WEB_API_KEY", "SIH_API_KEY", "SIH_STEAM_REFILL_API_KEY", "ARCO_PAY_API_KEY", "ARCO_PAY_BEARER_TOKEN", "ARCO_PAY_PUBLIC_KEY", "PURELYMAIL_SMTP_PASSWORD", "ARCO_PAY_PREVIOUS_API_KEY", "ARCO_PAY_PREVIOUS_BEARER_TOKEN", "SLACK_ORDERS_WEBHOOK_URL"];
     const env = Object.fromEntries(names.map((name) => [name, `secret-for-${name}`]));
     const directory = await prepareRuntimeSecrets(env);
     directories.push(directory);

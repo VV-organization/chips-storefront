@@ -1,15 +1,25 @@
 import { requireSafeTestDatabase } from './common/database/test-database';
-import { Pool } from 'pg';
+import { Pool, type PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import { beforeAll } from 'vitest';
+import { beforeAll, afterAll } from 'vitest';
 
-// Every test file gets a freshly migrated fixture DB, so catalog cleanup cannot erase another suite's seed.
 const target = requireSafeTestDatabase(process.env.CHIPS_TEST_DATABASE_URL);
+const pool = new Pool({ connectionString: target, max: 1 });
+let client: PoolClient | undefined;
+
+// Hold the same session lock for the entire suite, including fixture teardown.
 beforeAll(async () => {
-const pool = new Pool({ connectionString: target });
-try {
-  await pool.query('DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public');
-  await migrate(drizzle(pool), { migrationsFolder: './drizzle/migrations' });
-} finally { await pool.end(); }
+  client = await pool.connect();
+  const identity = await client.query<{ isolated: boolean }>(
+    "SELECT current_database()='chips_test' AND current_user='chips_test' AND pg_get_userbyid(datdba)=current_user AS isolated FROM pg_database WHERE datname=current_database()",
+  );
+  if (!identity.rows[0]?.isolated) throw new Error('Unexpected test database identity');
+  await client.query("SELECT pg_advisory_lock(hashtext('chips-test-suite'))");
+  await client.query('DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public');
+  await migrate(drizzle(client), { migrationsFolder: './drizzle/migrations' });
+});
+afterAll(async () => {
+  client?.release(true);
+  await pool.end();
 });

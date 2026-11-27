@@ -72,6 +72,7 @@ describe.skipIf(!databaseUrl)("auth PostgreSQL persistence", () => {
         steam_openid_assertions,
         steam_auth_attempts,
         user_sessions,
+        user_favorites,
         users
       RESTART IDENTITY
     `);
