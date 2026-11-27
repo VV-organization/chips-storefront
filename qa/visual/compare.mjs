@@ -108,6 +108,8 @@ export function compare(a, b, pngA, pngB, scopedRules = rules) {
     if (!equal(a.pseudoBounds[key], b.pseudoBounds[key]))
       record('pseudo-box', key, a.pseudoBounds[key], b.pseudoBounds[key]);
   }
+  if (!equal(a.frame?.borderFrames, b.frame?.borderFrames))
+    record('border-frames', 'first product card::after', a.frame?.borderFrames, b.frame?.borderFrames);
   if (!equal(a.animations, b.animations)) record('animations', 'document', a.animations, b.animations);
   if (!equal(a.scroll, b.scroll)) record('scroll', 'viewport', a.scroll, b.scroll);
   const ref = PNG.sync.read(pngA),

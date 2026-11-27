@@ -68,5 +68,12 @@ done
 result=0
 PARITY_REF="$ref" PARITY_HEAD="$head_at_copy" \
   node "$here/measure.mjs" "$reference" "$candidate" "$out" "$@" || result=$?
+if grep -q '^Missing SSR fixture' "$out/fixture.log"; then
+  cat "$out/fixture.log"
+  result=2
+fi
+if [[ -f "$out/summary.json" ]]; then
+  node "$here/inspect.mjs" "$out" | gzip -c > "$out/computed.tsv.gz"
+fi
 (cd "$out" && find . -type f \( -name '*.png' -o -name '*.json' -o -name '*.gz' -o -name '*.inputs.sha256' \) -exec shasum -a 256 {} + | LC_ALL=C sort -k2 > SHA256SUMS)
 exit "$result"

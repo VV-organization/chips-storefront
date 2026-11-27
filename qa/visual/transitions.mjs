@@ -28,13 +28,20 @@ export async function interactionFrame(page, s) {
       return a;
     };
   }, s.sample);
-  if (s.transition === 'hover') {
-    await trigger.hover();
+  const border = s.transition === 'hover' || s.transition === 'focus';
+  if (border) {
+    if (s.transition === 'hover') await trigger.hover();
+    else {
+      await page.locator('.saved-filter').focus();
+      await page.keyboard.press('Tab');
+      assert(await card.locator('.favorite-button').evaluate((el) => el.matches(':focus-visible')));
+    }
     if (s.exit) {
       await page.evaluate(() => {
         for (const a of document.getAnimations()) if (a.constructor.name === 'CSSTransition') a.finish();
       });
-      await page.mouse.move(1, 1);
+      if (s.transition === 'hover') await page.mouse.move(1, 1);
+      else await page.keyboard.press('Shift+Tab');
     }
   } else if (s.transition === 'hold') {
     const box = await trigger.boundingBox();
@@ -89,10 +96,28 @@ export async function interactionFrame(page, s) {
     },
     { time: s.sample, mode: s.exit ? 'exit' : 'entry' },
   );
-  if (s.transition === 'hover') {
-    assert(await card.evaluate((el, exit) => el.matches(':hover') !== !!exit, s.exit));
+  if (border) {
+    assert(
+      await card.evaluate(
+        (el, { exit, mode }) => el.matches(mode === 'hover' ? ':hover' : ':focus-within') !== !!exit,
+        { exit: s.exit, mode: s.transition },
+      ),
+    );
     info.opacity = await card.evaluate((el) => Number(getComputedStyle(el, '::after').opacity));
-    assert(info.opacity > 0 && info.opacity < 1, 'Missing intermediate CSS hover opacity: ' + info.opacity);
+    assert(info.opacity > 0 && info.opacity < 1, 'Missing intermediate card border opacity: ' + info.opacity);
+    info.borderFrames = await card.evaluate((el, time) => {
+      const effect = el
+        .getAnimations({ subtree: true })
+        .find((a) => a.transitionProperty === 'opacity' && a.effect.pseudoElement === '::after');
+      if (!effect) throw Error('Missing native opacity transition on ::after');
+      const frames = [0, 55, 110, 165, 220].map((t) => {
+        effect.currentTime = t;
+        const css = getComputedStyle(el, '::after');
+        return { time: t, opacity: css.opacity, color: css.borderColor, width: css.borderWidth };
+      });
+      effect.currentTime = time;
+      return frames;
+    }, s.sample);
   }
   if (s.transition === 'modal') assert.equal(info.dialog, !s.exit);
   if (s.transition === 'filter') assert.equal(info.filters, !s.exit);

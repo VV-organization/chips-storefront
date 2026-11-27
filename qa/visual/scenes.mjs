@@ -40,13 +40,13 @@ for (const game of ['rust', 'tf2']) {
   };
 }
 scenes['filters-open'] = { ...catalog, action: 'filter' };
-for (const transition of ['modal', 'filter', 'menu', 'hover']) {
+for (const transition of ['modal', 'filter', 'menu', 'hover', 'focus']) {
   for (const exit of [false, true])
     scenes[transition + (exit ? '-exit' : '-entry')] = {
       ...catalog,
       transition,
       exit,
-      sample: transition === 'hover' ? 110 : 220,
+      sample: ['hover', 'focus'].includes(transition) ? 110 : 220,
     };
 }
 scenes['touch-hold'] = { ...catalog, transition: 'hold', sample: 110, touch: true };
@@ -69,7 +69,10 @@ export function matrix(profile) {
       // The mouse/focus scenes also exercise narrow viewports with a physical mouse.
       // Other mobile scenes use Chromium's real coarse pointer and no-hover queries.
       const touch =
-        scene.touch ?? (w <= 850 && !['hover', 'focus'].includes(scene.action) && scene.transition !== 'hover');
+        scene.touch ??
+        (w <= 850 &&
+          !['hover', 'focus'].includes(scene.action) &&
+          !['hover', 'focus'].includes(scene.transition));
       tasks.push({ name, w, h, touch, ...scene });
     }
   return tasks;
