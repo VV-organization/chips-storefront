@@ -1,3 +1,4 @@
+import { lockCatalogGame, readCatalogFreshness, type CatalogTransaction } from "./catalog-publication.repository";
 import { normalizeSkin } from "./catalog-normalization";
 import { Inject, Injectable } from "@nestjs/common";
 
@@ -10,12 +11,14 @@ import type { CatalogMetadataItem } from "./catalog-metadata.types";
 import { createSihCatalogProjection } from "./catalog-product-projection";
 
 export type SihCatalogClient = {
+  getMinimumItem?(command: { game: SihCatalogGame; marketHashName: string }): Promise<SihSupplierItem | null>;
   getItems(command: { game: SihCatalogGame }): Promise<SihSupplierItem[]>;
 };
 
 export type CatalogSupplierSyncResult = {
   game: SihCatalogGame;
   runId: string;
+  observedAt: string;
   rowCount: number;
   promotedProductCount: number;
   source: "sih";
@@ -28,7 +31,20 @@ export type SyncSihGameCommand = {
   observedAt?: Date;
 };
 
-type DatabaseTransactionClient = Parameters<Parameters<DatabaseService["transaction"]>[0]>[0];
+// Limit point checks per feed. A large omission retries from the next bulk feed.
+const maxDelistingLookups = 8;
+
+async function missingInStock(db: CatalogTransaction, game: CatalogGame, received: string[]) {
+  const result = await db.query<{ market_hash_name: string }>(
+    `SELECT market_hash_name FROM supplier_listings
+     WHERE supplier = 'sih' AND game = $1 AND active AND available_quantity > 0
+       AND NOT (market_hash_name = ANY($2::text[]))
+     ORDER BY market_hash_name LIMIT $3`,
+    [game, received, maxDelistingLookups + 1],
+  );
+  if (result.rows.length > maxDelistingLookups) throw new Error("CATALOG_SYNC_INCOMPLETE");
+  return result.rows.map(row => row.market_hash_name);
+}
 
 function assertObservedAt(value: Date): Date {
   if (!Number.isFinite(value.getTime())) throw new Error("CATALOG_SYNC_OBSERVED_AT_INVALID");
@@ -59,7 +75,26 @@ export class CatalogSupplierSyncService {
     if (items.length === 0 || items.some(item => !item.marketHashName.trim() || item.priceMicrousd <= 0n || !Number.isSafeInteger(item.availableQuantity) || item.availableQuantity < 0)) throw new Error("CATALOG_SYNC_INVALID_SNAPSHOT");
     if (items.some((item) => item.game !== command.game)) throw new Error("CATALOG_SYNC_GAME_MISMATCH");
 
+    const received = [...new Set(items.map(item => item.marketHashName))];
+    const confirmed = new Set<string>();
+    if (command.client.getMinimumItem) {
+      // Network requests run outside the game lock. Check coverage again under the lock.
+      for (const marketHashName of await missingInStock(this.database, command.game, received)) {
+        const detail = await command.client.getMinimumItem({ game: command.game, marketHashName });
+        if (detail !== null && (detail.game !== command.game || detail.marketHashName !== marketHashName || detail.availableQuantity !== 0)) {
+          throw new Error("CATALOG_SYNC_INCOMPLETE");
+        }
+        confirmed.add(marketHashName);
+      }
+    }
     return this.database.transaction(async (tx) => {
+      await lockCatalogGame(tx, command.game);
+      const freshness = await readCatalogFreshness(tx, command.game);
+      if (freshness.supplierObservedAt && new Date(freshness.supplierObservedAt) >= observedAt) {
+        throw new Error("CATALOG_SYNC_STALE");
+      }
+      const missing = await missingInStock(tx, command.game, received);
+      if (missing.some(name => !confirmed.has(name))) throw new Error("CATALOG_SYNC_INCOMPLETE");
       const run = await tx.query<{ id: string }>(
         `
           INSERT INTO catalog_sync_runs (
@@ -68,12 +103,12 @@ export class CatalogSupplierSyncService {
             status,
             observed_at,
             finished_at,
-            row_count
+            row_count, metadata
           )
-          VALUES ('sih', $1, 'promoted', $2, clock_timestamp(), $3)
+          VALUES ('sih', $1, 'promoted', $2, clock_timestamp(), $3, $4::jsonb)
           RETURNING id
         `,
-        [command.game, observedAt, items.length],
+        [command.game, observedAt, items.length, JSON.stringify({ previousObservedAt: freshness.supplierObservedAt, distinctListingCount: received.length, confirmedDelistings: missing })],
       );
       const runId = run.rows[0]?.id;
       if (runId === undefined) throw new Error("CATALOG_SYNC_RUN_NOT_STORED");
@@ -131,6 +166,7 @@ export class CatalogSupplierSyncService {
         game: command.game,
         promotedProductCount,
         runId,
+        observedAt: observedAt.toISOString(),
         rowCount: items.length,
         source: "sih",
         status: "promoted",
@@ -138,14 +174,21 @@ export class CatalogSupplierSyncService {
     });
   }
 
+  getPublicationFreshness(game: CatalogGame) {
+    return readCatalogFreshness(this.database, game);
+  }
+
   async promoteActiveSihListings(game: SihCatalogGame): Promise<{ game: SihCatalogGame; promotedProductCount: number }> {
     if (!isCatalogGame(game)) throw new Error("CATALOG_GAME_UNSUPPORTED");
-    const promotedProductCount = await this.database.transaction((tx) => this.promoteSihGameListingsInTransaction(tx, game));
+    const promotedProductCount = await this.database.transaction(async tx => {
+      await lockCatalogGame(tx, game);
+      return this.promoteSihGameListingsInTransaction(tx, game);
+    });
     return { game, promotedProductCount };
   }
 
-  private async promoteSihGameListingsInTransaction(
-    tx: DatabaseTransactionClient,
+  async promoteSihGameListingsInTransaction(
+    tx: CatalogTransaction,
     game: SihCatalogGame,
   ): Promise<number> {
     const listings = await tx.query<{
@@ -183,18 +226,6 @@ export class CatalogSupplierSyncService {
         UPDATE catalog_products
         SET public_enabled = false,
             updated_at = clock_timestamp()
-        WHERE supplier_provider = 'seed'
-          AND kind = 'skins'
-          AND lower(coalesce(game, '')) NOT IN ('cs2', 'rust', 'tf2')
-          AND public_enabled = true
-      `,
-    );
-
-    await tx.query(
-      `
-        UPDATE catalog_products
-        SET public_enabled = false,
-            updated_at = clock_timestamp()
         WHERE supplier_provider = 'sih'
           AND kind = 'skins'
           AND lower(game) = $1
@@ -225,10 +256,8 @@ export class CatalogSupplierSyncService {
       const normalized = normalizeSkin(listing.market_hash_name, metadata, game);
       const publicEnabled = normalized.categoryId !== null && publicGame
         && metadata !== undefined
-        && metadata.imageUrl !== null
-        && metadata.imageUrl !== undefined
-        && metadata.description !== null
-        && metadata.description !== undefined;
+        && Boolean(metadata.imageUrl?.trim())
+        && Boolean(metadata.description?.trim());
       const updated = await tx.query(
         `
           UPDATE catalog_products
@@ -368,7 +397,7 @@ export class CatalogSupplierSyncService {
   }
 
   private async metadataByMarketHashName(
-    tx: DatabaseTransactionClient,
+    tx: CatalogTransaction,
     game: CatalogGame,
     provider: string,
     locale: string,

@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
 
+import type { CatalogTransaction } from "./catalog-publication.repository";
 import { DatabaseService } from "../../common/database/database.service";
 import type {
   CatalogMetadataCoverage,
@@ -9,8 +10,6 @@ import type {
   CatalogMetadataSnapshotInput,
 } from "./catalog-metadata.types";
 import type { CatalogGame, CatalogMetadataLocale, CatalogMetadataProviderKey } from "./catalog-game";
-
-type DatabaseTransactionClient = Parameters<Parameters<DatabaseService["transaction"]>[0]>[0];
 
 function assertMetadataSnapshot(input: CatalogMetadataSnapshotInput): void {
   if (!Number.isFinite(input.observedAt.getTime())) throw new Error("CATALOG_METADATA_OBSERVED_AT_INVALID");
@@ -63,9 +62,9 @@ function rowToMetadataItem(row: {
 export class CatalogMetadataRepository {
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
 
-  async createMetadataSnapshot(input: CatalogMetadataSnapshotInput): Promise<CatalogMetadataSnapshot> {
+  async createMetadataSnapshot(input: CatalogMetadataSnapshotInput, db: CatalogTransaction = this.database): Promise<CatalogMetadataSnapshot> {
     assertMetadataSnapshot(input);
-    const result = await this.database.query<{ id: string }>(
+    const result = await db.query<{ id: string }>(
       `
         INSERT INTO catalog_metadata_snapshots (
           provider,
@@ -104,7 +103,6 @@ export class CatalogMetadataRepository {
   }
 
   async replaceMetadataItems(snapshotId: string, items: CatalogMetadataItemInput[]): Promise<number> {
-    for (const item of items) assertMetadataItem(item);
     return this.database.transaction(async (tx) => this.replaceMetadataItemsInTransaction(tx, snapshotId, items));
   }
 
@@ -205,11 +203,12 @@ export class CatalogMetadataRepository {
     };
   }
 
-  private async replaceMetadataItemsInTransaction(
-    tx: DatabaseTransactionClient,
+  async replaceMetadataItemsInTransaction(
+    tx: CatalogTransaction,
     snapshotId: string,
     items: CatalogMetadataItemInput[],
   ): Promise<number> {
+    for (const item of items) assertMetadataItem(item);
     let rowCount = 0;
     for (const item of items) {
       await tx.query(

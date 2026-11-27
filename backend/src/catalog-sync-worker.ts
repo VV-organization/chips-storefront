@@ -35,12 +35,13 @@ type CatalogSyncWorkerDependencies = {
   metadataProviders: MetadataProviderRegistry;
   metadataSync: Pick<CatalogMetadataSyncService, "syncGame">;
   sihClient: SihCatalogClient;
-  supplierSync: Pick<CatalogSupplierSyncService, "syncSihGame">;
+  supplierSync: Pick<CatalogSupplierSyncService, "syncSihGame" | "getPublicationFreshness">;
 };
 
 export type CatalogSyncWorkerCycleResult = {
   failures: Array<{
     error: string;
+    lastGood: Awaited<ReturnType<CatalogSupplierSyncService["getPublicationFreshness"]>> | null;
     game: CatalogGame;
   }>;
   games: Array<{
@@ -52,6 +53,8 @@ export type CatalogSyncWorkerCycleResult = {
     sihPromotedProductCount: number|null;
     sihRowCount: number|null;
     sihRunId: string|null;
+    supplierObservedAt: string | null;
+    metadataObservedAt: string | null;
     snapshotId: string|null;
   }>;
   status: "completed" | "partial";
@@ -99,9 +102,14 @@ export async function runCatalogSyncWorkerCycle(
         game,
         provider: dependencies.metadataProviders.require(game),
       });
-      games.push(cycleGameResult(game, supplier, metadata));
+      const freshness = supplier && metadata
+        ? { supplierObservedAt: supplier.observedAt, metadataObservedAt: metadata.observedAt }
+        : await dependencies.supplierSync.getPublicationFreshness(game);
+      games.push(cycleGameResult(game, supplier, metadata, freshness));
     } catch (error) {
+      const lastGood = await dependencies.supplierSync.getPublicationFreshness(game).catch(() => null);
       failures.push({
+        lastGood,
         error: error instanceof Error ? error.message : "CATALOG_SYNC_GAME_FAILED",
         game,
       });
@@ -114,6 +122,7 @@ function cycleGameResult(
   game: CatalogGame,
   supplier: CatalogSupplierSyncResult|undefined,
   metadata: CatalogMetadataSyncResult|undefined,
+  freshness: Awaited<ReturnType<CatalogSupplierSyncService["getPublicationFreshness"]>>,
 ): CatalogSyncWorkerCycleResult["games"][number] {
   return {
     activeSihListingCount: metadata?.activeSihListingCount??null,
@@ -124,6 +133,7 @@ function cycleGameResult(
     sihPromotedProductCount: supplier?.promotedProductCount??null,
     sihRowCount: supplier?.rowCount??null,
     sihRunId: supplier?.runId??null,
+    ...freshness,
     snapshotId: metadata?.snapshotId??null,
   };
 }

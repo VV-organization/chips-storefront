@@ -17,8 +17,8 @@ function parseGames(args: string[]): CatalogGame[] {
   return [parsed];
 }
 
-async function main(): Promise<void> {
-  const games = parseGames(process.argv.slice(2));
+async function main(args: string[]): Promise<void> {
+  const games = parseGames(args);
   const registry = createCatalogMetadataProviderRegistry();
   const app = await NestFactory.createApplicationContext(AppModule, { logger: ["error", "warn"] });
   try {
@@ -40,8 +40,12 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : "CATALOG_METADATA_SYNC_FAILED";
-  process.stderr.write(`${message}\n`);
-  process.exitCode = 1;
-});
+export function runCatalogMetadataCli(args: string[]): void {
+  main(args).catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : "CATALOG_METADATA_SYNC_FAILED";
+    process.stderr.write(`${message}\n`);
+    process.exitCode = 1;
+  });
+}
+
+if (require.main === module) runCatalogMetadataCli(process.argv.slice(2));

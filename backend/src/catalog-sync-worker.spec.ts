@@ -39,6 +39,7 @@ describe("catalog sync worker", () => {
         },
       },
       supplierSync: {
+        getPublicationFreshness: () => Promise.resolve({ supplierObservedAt: "2026-01-01T01:00:00.000Z", metadataObservedAt: null }),
         syncSihGame({ game }) {
           calls.push(`sih:${game}`);
           return Promise.resolve({
@@ -47,6 +48,7 @@ describe("catalog sync worker", () => {
             rowCount: game === "rust" ? 20 : 10,
             runId: `${game}-run`,
             source: "sih",
+            observedAt: "2026-01-01T01:00:00.000Z",
             status: "promoted",
           });
         },
@@ -66,6 +68,7 @@ describe("catalog sync worker", () => {
             sourceHash: `${game}-hash`,
             sourceItemCount: game === "rust" ? 21 : 11,
             sourceUrl: `https://example.test/${game}`,
+            observedAt: "2026-01-01T02:00:00.000Z",
             status: "ok",
           });
         },
@@ -88,6 +91,8 @@ describe("catalog sync worker", () => {
           metadataItemCount: 8,
           promotedProductCount: 8,
           provider: "csgo_api",
+          supplierObservedAt: "2026-01-01T01:00:00.000Z",
+          metadataObservedAt: "2026-01-01T02:00:00.000Z",
           sihPromotedProductCount: 1,
           sihRowCount: 10,
           sihRunId: "cs2-run",
@@ -99,6 +104,8 @@ describe("catalog sync worker", () => {
           metadataItemCount: 18,
           promotedProductCount: 18,
           provider: "scmm",
+          supplierObservedAt: "2026-01-01T01:00:00.000Z",
+          metadataObservedAt: "2026-01-01T02:00:00.000Z",
           sihPromotedProductCount: 2,
           sihRowCount: 20,
           sihRunId: "rust-run",
@@ -110,6 +117,8 @@ describe("catalog sync worker", () => {
           metadataItemCount: 8,
           promotedProductCount: 8,
           provider: "tf2_autobot",
+          supplierObservedAt: "2026-01-01T01:00:00.000Z",
+          metadataObservedAt: "2026-01-01T02:00:00.000Z",
           sihPromotedProductCount: 1,
           sihRowCount: 10,
           sihRunId: "tf2-run",
@@ -137,6 +146,7 @@ describe("catalog sync worker", () => {
         },
       },
       supplierSync: {
+        getPublicationFreshness: () => Promise.resolve({ supplierObservedAt: "2026-01-01T01:00:00.000Z", metadataObservedAt: null }),
         syncSihGame({ game }) {
           calls.push(`sih:${game}`);
           if (game === "rust") return Promise.reject(new Error("SCMM_UNAVAILABLE"));
@@ -146,6 +156,7 @@ describe("catalog sync worker", () => {
             rowCount: 10,
             runId: `${game}-run`,
             source: "sih",
+            observedAt: "2026-01-01T01:00:00.000Z",
             status: "promoted",
           });
         },
@@ -165,6 +176,7 @@ describe("catalog sync worker", () => {
             sourceHash: `${game}-hash`,
             sourceItemCount: 11,
             sourceUrl: `https://example.test/${game}`,
+            observedAt: "2026-01-01T02:00:00.000Z",
             status: "ok",
           });
         },
@@ -180,7 +192,9 @@ describe("catalog sync worker", () => {
     ]);
     expect(result.status).toBe("partial");
     expect(result.games.map((game) => game.game)).toEqual(["cs2", "tf2"]);
-    expect(result.failures).toEqual([{ error: "SCMM_UNAVAILABLE", game: "rust" }]);
+    expect(result.failures).toEqual([{ error: "SCMM_UNAVAILABLE", game: "rust",
+      lastGood: { supplierObservedAt: "2026-01-01T01:00:00.000Z", metadataObservedAt: null },
+    }]);
   });
 });
 
@@ -188,9 +202,21 @@ it('refreshes supplier data well inside the 15-minute availability window',()=>{
  expect(parseCatalogSyncWorkerOptions(['--watch'],{}).intervalMs).toBe(300000);
  expect(()=>parseCatalogSyncWorkerOptions(['--watch'],{CATALOG_SYNC_WORKER_INTERVAL_MS:'86400000'})).toThrow();
 });
-it('separates slow metadata work from the supplier refresh loop',async()=>{
- const calls:string[]=[];
- const dependencies={games:['cs2','rust','tf2'],metadataProviders:{require(){throw new Error('metadata must not block');}},sihClient:{},supplierSync:{syncSihGame({game}:{game:string}){calls.push(game);return Promise.resolve({game,runId:game,rowCount:1,promotedProductCount:1,source:'sih',status:'promoted'});}},metadataSync:{syncGame(){throw new Error('metadata must not block');}}};
- const result=await runCatalogSyncWorkerCycle(dependencies as never,'supplier');
- expect(calls).toEqual(['cs2','rust','tf2']);expect(result.status).toBe('completed');
+it("reports both last-good timestamps during supplier-only cycles", async () => {
+  const supplierObservedAt = "2026-01-02T00:00:00.000Z";
+  const metadataObservedAt = "2026-01-01T00:00:00.000Z";
+  const result = await runCatalogSyncWorkerCycle({
+    games: ["tf2"],
+    metadataProviders: { require() { throw new Error("unexpected metadata lookup"); } },
+    sihClient: { getItems: () => Promise.resolve([]) },
+    supplierSync: {
+      syncSihGame: ({ game }) => Promise.resolve({
+        game, runId: game, observedAt: supplierObservedAt, rowCount: 1, promotedProductCount: 1, source: "sih", status: "promoted",
+      }),
+      getPublicationFreshness: () => Promise.resolve({ supplierObservedAt, metadataObservedAt }),
+    },
+    metadataSync: { syncGame() { throw new Error("unexpected metadata fetch"); } },
+  }, "supplier");
+  expect(result.games).toMatchObject([{ game: "tf2", supplierObservedAt, metadataObservedAt }]);
+  expect(result.status).toBe("completed");
 });

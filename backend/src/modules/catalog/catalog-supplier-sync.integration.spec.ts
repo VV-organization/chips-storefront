@@ -1,7 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { Pool } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { AppModule } from "../../app.module";
 import type { SihSupplierItem } from "../providers/sih/sih.types";
@@ -31,9 +31,10 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
   afterAll(async () => {
     delete process.env.DATABASE_URL;
     delete process.env.CATALOG_PUBLIC_GAMES;
-    await app.close();
     await pool.end();
   });
+
+  afterEach(async () => { await app.close(); });
 
   beforeEach(async () => {
     app = await createApp();
@@ -52,7 +53,7 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
     );
   });
 
-  it("stores latest SIH listings and deactivates missing items for the synced game", async () => {
+  it("keeps the last good stock until an omitted in-stock listing is independently confirmed unavailable", async () => {
     const sync = app.get(CatalogSupplierSyncService);
     const firstItems: SihSupplierItem[] = [
       {
@@ -98,11 +99,27 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
     });
 
     client.getItems = () => Promise.resolve(secondItems);
-    await sync.syncSihGame({
-      client,
-      game: "cs2",
-      observedAt: new Date("2026-07-27T12:00:00.000Z"),
-    });
+    const next = { client, game: "cs2" as const, observedAt: new Date("2026-07-27T12:01:00.000Z") };
+    await expect(sync.syncSihGame(next)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    await expect(sync.syncSihGame({ ...next, client: { ...client,
+      getMinimumItem: () => Promise.resolve(firstItems[1] ?? null),
+    } })).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    await expect(sync.syncSihGame({ ...next, client: { ...client,
+      getMinimumItem: () => Promise.reject(new Error("retryable")),
+    } })).rejects.toThrow("retryable");
+    const afterPartial = await pool.query("SELECT available_quantity, last_seen_at FROM supplier_listings ORDER BY market_hash_name");
+    expect(afterPartial.rows).toEqual([
+      { available_quantity: 4, last_seen_at: new Date("2026-07-27T12:00:00Z") },
+      { available_quantity: 1, last_seen_at: new Date("2026-07-27T12:00:00Z") },
+    ]);
+    const lookedUp: string[] = [];
+    await sync.syncSihGame({ ...next, client: { ...client,
+      getMinimumItem: ({ game, marketHashName }) => {
+        lookedUp.push(game + "/" + marketHashName);
+        return Promise.resolve(null);
+      },
+    } });
+    expect(lookedUp).toEqual(["cs2/Desert Eagle | Printstream (Minimal Wear)"]);
 
     const runs = await pool.query<{ status: string; row_count: number }>(
       "SELECT status, row_count FROM catalog_sync_runs WHERE source = 'sih' AND game = 'cs2' ORDER BY started_at ASC",
@@ -204,6 +221,36 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
       "SELECT id,slug,category_id,condition_code,weapon,ever_published,public_enabled FROM catalog_products WHERE supplier_provider='sih' AND supplier_item_id=$1",[item.marketHashName],
     );
     expect(result.rows).toEqual([{id:"test-sync-legacy-id",slug:"test-sync-legacy-slug",category_id:"rifle",condition_code:"FT",weapon:"AK-47",ever_published:true,public_enabled:false}]);
+  });
+
+  it("rejects a slow older stock fetch after another writer commits, independently per game", async () => {
+    const sync = app.get(CatalogSupplierSyncService);
+    const old = new Date("2026-01-01T00:00:00Z");
+    const newer = new Date("2026-01-01T01:00:00Z");
+    const item = { availableQuantity: 1, game: "cs2" as const, imageUrl: null, marketHashName: "Shared Market Item", priceMicrousd: 10n };
+    let release!: (rows: SihSupplierItem[]) => void;
+    const delayed = new Promise<SihSupplierItem[]>(resolve => { release = resolve; });
+    const pending = sync.syncSihGame({ game: "cs2", observedAt: old, client: { getItems: () => delayed } });
+    await sync.syncSihGame({ game: "cs2", observedAt: newer, client: { getItems: () => Promise.resolve([{ ...item, availableQuantity: 4 }]) } });
+    await sync.syncSihGame({ game: "rust", observedAt: old, client: { getItems: () => Promise.resolve([{ ...item, game: "rust" as const }]) } });
+    release([item]);
+    await expect(pending).rejects.toThrow("CATALOG_SYNC_STALE");
+    const rows = await pool.query("SELECT game, available_quantity FROM supplier_listings ORDER BY game");
+    expect(rows.rows).toEqual([{ game: "cs2", available_quantity: 4 }, { game: "rust", available_quantity: 1 }]);
+  });
+
+  it("rejects large omissions before any individual supplier lookups", async () => {
+    const sync = app.get(CatalogSupplierSyncService);
+    const item = { availableQuantity: 1, game: "cs2" as const, imageUrl: null, marketHashName: "Shared Market Item", priceMicrousd: 10n };
+    const rows = Array.from({ length: 100 }, (_, i) => ({ ...item, marketHashName: `Fixture ${i}` }));
+    await sync.syncSihGame({ game: "cs2", client: { getItems: () => Promise.resolve(rows) } });
+    let calls = 0;
+    await expect(sync.syncSihGame({ game: "cs2", client: {
+      getItems: () => Promise.resolve([item]), getMinimumItem: () => { calls++; return Promise.resolve(null); },
+    } })).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
+    expect(calls).toBe(0);
+    const result = await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM supplier_listings WHERE active");
+    expect(result.rows[0]?.count).toBe(100);
   });
 
   it("rejects unsupported games before contacting SIH", async () => {
