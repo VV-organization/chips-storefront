@@ -61,8 +61,22 @@ jobs:
         run: install -m 600 ~/.envs/chips-storefront/.env .env
       - name: Build application images
         run: docker compose build
-      - name: Migrate and start services
-        run: docker compose up -d
+      - name: Migrate, start and verify the release
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          docker compose up -d --wait --wait-timeout 300
+          curl -fsS --output /dev/null http://127.0.0.1:3001/health/ready
+          curl -fsS --output /dev/null https://chipsloot.com/api/health/ready
+          for service in catalog-metadata fulfillment notifications reconciliation; do
+            test "$(docker inspect -f '{{.State.Running}}' "$(docker compose ps -q "$service")")" = true
+          done
+          asset=$(curl -fsS http://127.0.0.1:3000/ | grep -oE '/_next/static/[^"]+\.js' | sort -u | head -1)
+          test -n "$asset"
+          expected=$(docker compose exec -T frontend sha256sum "/app/.next/static/${asset#/_next/static/}" | cut -d' ' -f1)
+          served=$(curl -fsS "https://chipsloot.com$asset" | sha256sum | cut -d' ' -f1)
+          test "$expected" = "$served"
+          echo "Verified $GITHUB_SHA with public asset $asset ($served)"
       - name: Remove runtime configuration from checkout
         if: always()
         run: rm -f .env
