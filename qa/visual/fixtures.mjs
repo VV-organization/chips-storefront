@@ -95,6 +95,7 @@ export function dto(p) {
   };
 }
 const config = {
+  paymentMethods: ['card', 'sbp'],
   walletTopUp: { minimumCoinMinor: 1700, maximumCoinMinor: 17000000, stepCoinMinor: 1 },
   capabilities: {
     guestSteamRefillEnabled: true,
