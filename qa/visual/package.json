@@ -1,0 +1,11 @@
+{
+  "name": "chips-visual-parity",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": { "parity": "bash run.sh" },
+  "dependencies": {
+    "playwright": "1.64.1",
+    "pngjs": "7.0.0"
+  }
+}

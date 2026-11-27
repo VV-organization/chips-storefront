@@ -1,0 +1,53 @@
+{
+  "game": "tf2",
+  "capturedAt": "2026-10-12T04:36:59.064973+00:00",
+  "totalCount": 4,
+  "categories": [
+    {
+      "id": "tf2_autobot:3f3a3752356b96f597d6ae48",
+      "name": "Supply Crate"
+    }
+  ],
+  "rows": [
+    [
+      "46ca3e02-7c72-40e1-8a38-b0c494e1872c",
+      "Summer 2025 Cosmetic Case",
+      "tf2_autobot:3f3a3752356b96f597d6ae48",
+      "https://visual-fixture.invalid/skins/46ca3e02-7c72-40e1-8a38-b0c494e1872c.webp",
+      132,
+      "",
+      "",
+      "Summer 2025 Cosmetic Case"
+    ],
+    [
+      "7fb61ef4-cafb-4510-95c7-9d255410b598",
+      "Winter 2023 Cosmetic Case",
+      "tf2_autobot:3f3a3752356b96f597d6ae48",
+      "https://visual-fixture.invalid/skins/7fb61ef4-cafb-4510-95c7-9d255410b598.webp",
+      132,
+      "",
+      "",
+      "Winter 2023 Cosmetic Case"
+    ],
+    [
+      "8ef779e7-0c54-4116-bbdf-a538540c1adc",
+      "Winter 2019 War Paint Case",
+      "tf2_autobot:3f3a3752356b96f597d6ae48",
+      "https://visual-fixture.invalid/skins/8ef779e7-0c54-4116-bbdf-a538540c1adc.webp",
+      138,
+      "",
+      "",
+      "Winter 2019 War Paint Case"
+    ],
+    [
+      "d652a9e2-7f11-404c-8c05-d449ee28f29e",
+      "Summer 2023 Cosmetic Case",
+      "tf2_autobot:3f3a3752356b96f597d6ae48",
+      "https://visual-fixture.invalid/skins/d652a9e2-7f11-404c-8c05-d449ee28f29e.webp",
+      138,
+      "",
+      "",
+      "Summer 2023 Cosmetic Case"
+    ]
+  ]
+}

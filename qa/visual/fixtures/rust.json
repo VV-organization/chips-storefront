@@ -1,0 +1,53 @@
+{
+  "game": "rust",
+  "capturedAt": "2026-10-12T04:36:59.064847+00:00",
+  "totalCount": 4,
+  "categories": [
+    {
+      "id": "scmm:12d264de09a571d6851defcd",
+      "name": "Clothing"
+    }
+  ],
+  "rows": [
+    [
+      "d9b6cf75-2012-4529-8648-f4dc4c120c64",
+      "Red Beenie Hat",
+      "scmm:12d264de09a571d6851defcd",
+      "https://visual-fixture.invalid/skins/d9b6cf75-2012-4529-8648-f4dc4c120c64.webp",
+      504,
+      "",
+      "",
+      "Red Beenie Hat"
+    ],
+    [
+      "3eadd92b-c553-4e58-987d-1e60d93e3eb8",
+      "Desert Jacket",
+      "scmm:12d264de09a571d6851defcd",
+      "https://visual-fixture.invalid/skins/3eadd92b-c553-4e58-987d-1e60d93e3eb8.webp",
+      582,
+      "",
+      "",
+      "Desert Jacket"
+    ],
+    [
+      "2601ef02-e2d9-45c2-8e74-4bd3ef627782",
+      "Tan Boots",
+      "scmm:12d264de09a571d6851defcd",
+      "https://visual-fixture.invalid/skins/2601ef02-e2d9-45c2-8e74-4bd3ef627782.webp",
+      599,
+      "",
+      "",
+      "Tan Boots"
+    ],
+    [
+      "47de0265-67d8-428f-86bf-818616ba3909",
+      "Orange Longsleeve T-Shirt",
+      "scmm:12d264de09a571d6851defcd",
+      "https://visual-fixture.invalid/skins/47de0265-67d8-428f-86bf-818616ba3909.webp",
+      599,
+      "",
+      "",
+      "Orange Longsleeve T-Shirt"
+    ]
+  ]
+}

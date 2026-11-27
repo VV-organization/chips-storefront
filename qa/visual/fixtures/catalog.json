@@ -1,0 +1,53 @@
+{
+  "game": "cs2",
+  "capturedAt": "2026-10-12T05:06:21.082369+00:00",
+  "totalCount": 4,
+  "categories": [
+    {
+      "id": "csgo_inventory_weapon_category_rifles",
+      "name": "Винтовки"
+    }
+  ],
+  "rows": [
+    [
+      "047eaa93-7801-4161-9b34-73d54461f7c6",
+      "SCAR-20 | Короткая охра (После полевых испытаний)",
+      "csgo_inventory_weapon_category_rifles",
+      "https://visual-fixture.invalid/skins/047eaa93-7801-4161-9b34-73d54461f7c6.webp",
+      36,
+      "SCAR-20",
+      "Ширпотреб",
+      "SCAR-20 | Short Ochre (Field-Tested)"
+    ],
+    [
+      "330948bf-68ac-47b8-9640-46ae96322152",
+      "G3SG1 | Зелёные соты (После полевых испытаний)",
+      "csgo_inventory_weapon_category_rifles",
+      "https://visual-fixture.invalid/skins/330948bf-68ac-47b8-9640-46ae96322152.webp",
+      36,
+      "G3SG1",
+      "Ширпотреб",
+      "G3SG1 | Green Cell (Field-Tested)"
+    ],
+    [
+      "44ca2bfc-7e35-4538-a6ea-8f1d062f3d07",
+      "G3SG1 | Красная яшма (После полевых испытаний)",
+      "csgo_inventory_weapon_category_rifles",
+      "https://visual-fixture.invalid/skins/44ca2bfc-7e35-4538-a6ea-8f1d062f3d07.webp",
+      36,
+      "G3SG1",
+      "Ширпотреб",
+      "G3SG1 | Red Jasper (Field-Tested)"
+    ],
+    [
+      "71ce47c7-9b1f-4815-aeea-47d4d5f16d13",
+      "Автомат «Галиль» | Серый дым (После полевых испытаний)",
+      "csgo_inventory_weapon_category_rifles",
+      "https://visual-fixture.invalid/skins/71ce47c7-9b1f-4815-aeea-47d4d5f16d13.webp",
+      36,
+      "Galil AR",
+      "Ширпотреб",
+      "Galil AR | Grey Smoke (Field-Tested)"
+    ]
+  ]
+}
