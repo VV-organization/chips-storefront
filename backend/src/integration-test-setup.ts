@@ -5,7 +5,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { beforeAll, afterAll } from 'vitest';
 
 const target = requireSafeTestDatabase(process.env.CHIPS_TEST_DATABASE_URL);
-const pool = new Pool({ connectionString: target, max: 1 });
+const pool = new Pool({ connectionString: target, max: 1, connectionTimeoutMillis: 5000 });
 let client: PoolClient | undefined;
 
 // Hold the same session lock for the entire suite, including fixture teardown.
@@ -18,7 +18,7 @@ beforeAll(async () => {
   await client.query("SELECT pg_advisory_lock(hashtext('chips-test-suite'))");
   await client.query('DROP SCHEMA IF EXISTS public CASCADE; DROP SCHEMA IF EXISTS drizzle CASCADE; CREATE SCHEMA public');
   await migrate(drizzle(client), { migrationsFolder: './drizzle/migrations' });
-});
+}, 180_000);
 afterAll(async () => {
   client?.release(true);
   await pool.end();

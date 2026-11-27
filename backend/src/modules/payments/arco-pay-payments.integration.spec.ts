@@ -365,6 +365,19 @@ describe.skipIf(!databaseUrl)("ArcoPay SBP hosted checkout and Chips settlement"
     await expectSettledExactlyOnce(kind);
   });
 
+  it("records offered methods separately from the provider-confirmed capture method",async()=>{
+    const {session,order}=await create("coins");
+    async function metadata() {
+      const result=await pool.query<{metadata:Record<string,unknown>}>('SELECT metadata FROM top_up_payments WHERE id=$1',[session.id]);
+      return result.rows[0]?.metadata;
+    }
+    expect(await metadata()).toMatchObject({requestedPaymentMethods:["sbp"]});
+    expect(await metadata()).not.toHaveProperty("providerPaymentMethod");
+    order.PaymentType="IPS";order.Status="IPS_ACCEPTED";
+    await notify(order);
+    expect(await metadata()).toMatchObject({providerPaymentMethod:"sbp"});
+  });
+
   it.each(kinds)("reconciles an untagged historical %s order with the previous shop", async kind => {
     const { session, order } = await create(kind);
     await pool.query(`UPDATE ${tableFor(kind)} SET metadata = metadata - 'providerShopId' WHERE id=$1`, [session.id]);
