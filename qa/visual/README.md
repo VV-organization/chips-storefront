@@ -18,6 +18,9 @@ PARITY_CANDIDATE_REF=fa74061 qa/visual/run.sh quick
 # Точный кандидат, одна сцена и один viewport
 PARITY_CANDIDATE_REF=d4491f9 qa/visual/run.sh full catalog@851x900
 
+# Несколько процессов Chromium с одной парой сборок
+PARITY_SHARDS=3 PARITY_JOBS=2 qa/visual/run.sh full
+
 # Пример запуска одной четверти матрицы. У каждой части свой каталог вывода.
 PARITY_OUT=/tmp/chips-visual-shard-1 PARITY_SHARD=1/4 PARITY_JOBS=3 qa/visual/run.sh full
 

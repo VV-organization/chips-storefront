@@ -47,7 +47,12 @@ async function capture(url, s, dir, role, approval) {
     reveal = s.revealTime !== undefined,
     motion = intro || reveal;
   const rules = rulesFor(s, items[0].priceMinor),
-    expected = cartExpectations(s, items[0].priceMinor);
+    expected = {
+      ...cartExpectations(s, items[0].priceMinor),
+      totalMinor: s.cart ? items[0].priceMinor : 0,
+      // The catalog DTO fixtures expose no measured wear for either compared item.
+      comparisonFloats: [null, null],
+    };
   const errors = [];
   let frame;
   const context = await browser.newContext({
@@ -310,7 +315,8 @@ try {
   }
   for (let i = 0; i < tasks.length; i += jobs) {
     results.push(...(await Promise.all(tasks.slice(i, i + jobs).map(measureScene))));
-    await writeFile(join(out, 'summary.json'), JSON.stringify(summary, null, 2));
+    const file = process.env.PARITY_PART_SUMMARY ? 'shard-' + shard + '.json' : 'summary.json';
+    await writeFile(join(out, file), JSON.stringify(summary, null, 2));
   }
 } finally {
   await browser.close();

@@ -66,8 +66,10 @@ for role in reference candidate; do
   if [[ "$role" == reference ]]; then reference="http://127.0.0.1:$port"; else candidate="http://127.0.0.1:$port"; fi
 done
 result=0
+runner=measure.mjs
+if [[ -n "${PARITY_SHARDS:-}" ]]; then runner=shards.mjs; fi
 PARITY_REF="$ref" PARITY_HEAD="$head_at_copy" \
-  node "$here/measure.mjs" "$reference" "$candidate" "$out" "$@" || result=$?
+  node "$here/$runner" "$reference" "$candidate" "$out" "$@" || result=$?
 if grep -q '^Missing SSR fixture' "$out/fixture.log"; then
   cat "$out/fixture.log"
   result=2
