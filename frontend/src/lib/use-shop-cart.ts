@@ -1,5 +1,5 @@
 'use client';
-import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
+import {useCallback,useEffect,useEffectEvent,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import {mapProduct,type CatalogApiProduct} from './catalog-adapter';
 import {CommerceError,request,type CartResult,type Customer} from './commerce';
 import {editGuest,guestItems,guestSnapshot,subscribe,type GuestItem} from './guest-basket';
@@ -9,6 +9,7 @@ type Identity={user:Customer;csrf:string};
 type Resolved={saved:GuestItem;product?:Product;unavailable?:boolean};
 type Basket={owner:string;result:CartResult};
 type Notice={label:string;count:number};
+type SessionState='loading'|'ready'|'failed';
 
 async function resolveGuest(saved:GuestItem,catalog:Product[],signal:AbortSignal):Promise<Resolved>{
   try{
@@ -33,7 +34,7 @@ function buyable(product:Product):product is Product & {slug:string;priceRevisio
   return product.availability==='available' && !!product.slug && !!product.priceRevision;
 }
 
-export function useShopCart(catalog:Product[],identity:Identity|null,sessionReady:boolean,onNotice:(notice:Notice)=>void){
+export function useShopCart(catalog:Product[],identity:Identity|null,sessionState:SessionState,onNotice:(notice:Notice)=>void){
   const [basket,setBasket]=useState<Basket|null>(null);
   const [cartError,setCartError]=useState('');
   const [pending,setPending]=useState(0);
@@ -120,13 +121,38 @@ export function useShopCart(catalog:Product[],identity:Identity|null,sessionRead
   const mergePending=!!owner&&saved.length>0;
   const review=mergePending&&resolved?.rows.length&&changes&&skipped!==migrationId?resolved.rows:null;
   const retryMerge=mergePending&&resolved?.rows.length&&mergeFailure===migrationId?()=>{setMergeFailure('');migrate(resolved.rows);}:null;
+  const additions=useRef(new Map<string,{products:Product[];owner?:string}>());
+  const [awaitingSession,setAwaitingSession]=useState(false);
+  function cancelAdditions(){
+    additions.current.clear();
+    setAwaitingSession(false);
+  }
+  function saveProducts(products:Product[]){
+    const notice=()=>onNotice({count:products.length,label:products.length===1?products[0].name:products.map(p=>p.weapon).join(' + ')});
+    if(customer){merge(products,notice);return;}
+    void editGuest(catalog,products).then(notice).catch(()=>setCartError('Не удалось сохранить предметы. В корзине может быть до 50 предметов.'));
+  }
+  const resumeAdditions=useEffectEvent(()=>{
+    const pending=[...additions.current.values()];
+    cancelAdditions();
+    for(const intent of pending){
+      if(intent.owner&&intent.owner!==owner)setCartError('Аккаунт изменился. Добавьте выбранные предметы ещё раз.');
+      else saveProducts(intent.products);
+    }
+  });
+  useEffect(()=>{
+    if(sessionState!=='ready'||!awaitingSession)return;
+    let active=true;
+    queueMicrotask(()=>{if(active)resumeAdditions();});
+    return ()=>{active=false;};
+  },[sessionState,awaitingSession,owner]);
   function addMany(products:Product[]){
-    if(!sessionReady){setCartError('Не удалось проверить сессию. Обновите страницу и повторите действие.');return;}
     if(!products.length||!products.every(buyable)){setCartError('Один из предметов недоступен. Проверьте выбор.');return;}
     const unique=[...new Map(products.map(p=>[p.slug,p])).values()];
-    const notice=()=>onNotice({count:unique.length,label:unique.length===1?unique[0].name:unique.map(p=>p.weapon).join(' + ')});
-    if(customer){merge(unique,notice);return;}
-    void editGuest(catalog,unique).then(notice).catch(()=>setCartError('Не удалось сохранить предметы. В корзине может быть до 50 предметов.'));
+    if(sessionState==='ready'){saveProducts(unique);return;}
+    const key=JSON.stringify(unique.map(p=>p.slug).sort());
+    additions.current.set(key,{products:unique,owner});
+    setAwaitingSession(true);
   }
   function remove(id:string){
     if(!customer){const savedId=resolved?.rows.find(row=>row.product?.slug===id)?.saved.id;void editGuest(catalog,[],savedId?[id,savedId]:[id]);return;}
@@ -142,6 +168,7 @@ export function useShopCart(catalog:Product[],identity:Identity|null,sessionRead
   const guestMissing=!owner&&resolved?resolved.rows.filter(r=>!r.product):[];
   return {cart,guestMissing,cartVersion:current?.version??0,canCheckout:!!current?.canCheckout,
     cartLoading:pending>0||(owner?loaded!==loadKey:!!saved.length&&!resolved),
+    awaitingSession:awaitingSession&&sessionState==='loading',sessionFailed:awaitingSession&&sessionState==='failed',cancelAdditions,
     cartError,cartReadFailed:!!resolved?.failed||loadFailed===loadKey,retryMerge,
     dismissError:()=>setCartError(''),refreshCart,
     review,skipReview:()=>setSkipped(migrationId),confirmReview:()=>{if(review)migrate(review);},

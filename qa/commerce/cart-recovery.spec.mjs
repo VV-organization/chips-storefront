@@ -86,3 +86,46 @@ test('an interrupted session read recovers the cart without a page reload',async
   expect(fixture.reads('GET','/session/csrf').length).toBeGreaterThanOrEqual(2);
   expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(0);
 });
+
+for(const signedIn of [false,true]){
+  test('a catalog click waits for a slow '+(signedIn?'customer':'guest')+' identity and adds exactly once',async({context,page,fixture})=>{
+    if(signedIn)await seedCustomer(context);
+    const gate=Promise.withResolvers();
+    await context.route('**/api/session/csrf',async route=>{await gate.promise;await route.continue();});
+    const [product]=products;
+    try{
+      await page.goto('/catalog?game=cs2',{waitUntil:'domcontentloaded'});
+      const add=page.getByRole('button',{name:'В корзину: '+product.title,exact:true});
+      await add.click();
+      await expect(page.getByRole('status').getByText('Проверяем сессию…',{exact:true})).toBeVisible();
+      await add.click();
+      await expect(page.getByRole('dialog',{name:'Корзина'})).toHaveCount(0);
+      expect(await page.evaluate(()=>localStorage.getItem('chips:guest-basket:v1'))).toBeNull();
+      expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(0);
+    }finally{gate.resolve();}
+    await expect(page.getByRole('link',{name:'Перейти в корзину: '+product.title,exact:true})).toBeVisible();
+    await expect(page.getByText('Добавлено в корзину',{exact:true})).toBeVisible();
+    expect(fixture.slugs).toEqual(signedIn?[product.slug]:[]);
+    expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(signedIn?1:0);
+    const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('chips:guest-basket:v1')??'[]'));
+    expect(saved.map(p=>p.slug)).toEqual(signedIn?[]:[product.slug]);
+  });
+}
+
+test('a failed identity read can retry the pending add without writing to a guest cart',async({context,page,fixture})=>{
+  await seedCustomer(context);
+  let offline=true;
+  await context.route('**/api/session/csrf',route=>offline?route.fulfill({status:503,body:'{}'}):route.continue());
+  const [product]=products;
+  await page.goto('/catalog?game=cs2');
+  await page.getByRole('button',{name:'В корзину: '+product.title,exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'Корзина'});
+  await expect(dialog.getByRole('alert')).toContainText('Не удалось проверить сессию');
+  expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(0);
+  expect(await page.evaluate(()=>localStorage.getItem('chips:guest-basket:v1'))).toBeNull();
+  offline=false;
+  await dialog.getByRole('button',{name:'Повторить'}).click();
+  await expect(page.getByRole('link',{name:'Перейти в корзину: '+product.title,exact:true})).toBeVisible();
+  expect(fixture.slugs).toEqual([product.slug]);
+  expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(1);
+});

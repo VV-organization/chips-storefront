@@ -36,7 +36,7 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
   const [sessionLoading,setSessionLoading]=useState(true);
   const [sessionError,setSessionError]=useState('');
   const [revision,setRevision]=useState(0);
-  const refreshSession=useCallback(()=>setRevision(n=>n+1),[]);
+  const refreshSession=useCallback(()=>{setSessionLoading(true);setRevision(n=>n+1);},[]);
   useEffect(()=>{
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('chips-identity'):null;
     if(channel)channel.onmessage=refreshSession;
@@ -71,7 +71,7 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
   const trade=useResource<{configured:boolean}>(user?.steam.connected?'/me/steam-trade-url/status':null,owner);
   const [savedFor,setSavedFor]=useState('');
   const [notice,setNotice]=useState<Notice|null>(null);
-  const cart=useShopCart(catalog.products,identity,!sessionLoading&&!sessionError,setNotice);
+  const cart=useShopCart(catalog.products,identity,sessionLoading?'loading':sessionError?'failed':'ready',setNotice);
   const [previewProduct,setPreviewProduct]=useState<Product|null>(null);
   const [dialog,setDialog]=useState<'steam'|'email'|'logout'|null>(null);
   const [previous,setPrevious]=useState({pathname,owner});
@@ -98,6 +98,7 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
     {favoritesError&&<div className="cart-notice" role="alert">{favoritesError} <button className="text-link" onClick={retryFavorites}>Повторить</button></div>}
     {!previewProduct&&<CartNotice/>}
     {dialog&&<IdentityDialog mode={dialog} close={()=>setDialog(null)} changed={changed}/>}
+    {cart.sessionFailed&&<Modal title="Корзина" onClose={cart.cancelAdditions}><h2>Корзина</h2><p role="alert">{sessionError}</p><div className="dialog-actions"><button className="button primary" onClick={refreshSession}>Повторить</button><button className="button secondary" onClick={cart.cancelAdditions}>Отмена</button></div></Modal>}
     {cart.cartError&&<Modal title="Корзина" onClose={cart.dismissError}><h2>Корзина</h2><p role="alert">{cart.cartError}</p><button className="button primary" onClick={cart.dismissError}>Закрыть</button></Modal>}
     {!cart.cartError&&cart.review&&<Modal title="Проверьте корзину" onClose={cart.skipReview}><h2>Проверьте корзину</h2><p className="muted">Цена или наличие изменились с момента выбора.</p>
       {cart.review.map(({saved,product})=><p key={saved.id}>{product?.name??saved.name} · {product?.availability==='available'?formatMinor(product.priceMinor)+' Chips':'Недоступен'}</p>)}
@@ -145,5 +146,5 @@ function IdentityDialog({mode,close,changed}:{mode:'steam'|'email'|'logout';clos
 }
 export function CartNotice(){
  const shop=useShop();
- return <div role="status" aria-live="polite" aria-atomic="true">{shop.notice&&<div className="cart-notice"><span className="notice-check"><Icon name="check"/></span><div><strong>{shop.notice.count>1?"Комплект добавлен в корзину":"Добавлено в корзину"}</strong><span>{shop.notice.label}</span></div><Link href="/cart" onClick={()=>{shop.dismissNotice();shop.setPreviewProduct(null);}}>В корзину <Icon name="arrow" size={16}/></Link><button className="icon-button" aria-label="Закрыть уведомление" onClick={shop.dismissNotice}><Icon name="close" size={18}/></button></div>}</div>;
+ return <div role="status" aria-live="polite" aria-atomic="true">{shop.awaitingSession?<div className="cart-notice"><Icon name="clock"/><div><strong>Проверяем сессию…</strong></div><button className="icon-button" aria-label="Отменить добавление" onClick={shop.cancelAdditions}><Icon name="close" size={18}/></button></div>:shop.notice&&<div className="cart-notice"><span className="notice-check"><Icon name="check"/></span><div><strong>{shop.notice.count>1?"Комплект добавлен в корзину":"Добавлено в корзину"}</strong><span>{shop.notice.label}</span></div><Link href="/cart" onClick={()=>{shop.dismissNotice();shop.setPreviewProduct(null);}}>В корзину <Icon name="arrow" size={16}/></Link><button className="icon-button" aria-label="Закрыть уведомление" onClick={shop.dismissNotice}><Icon name="close" size={18}/></button></div>}</div>;
 }
