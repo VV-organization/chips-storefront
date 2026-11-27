@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
+import { repaint } from './repaint.mjs';
 import { interactionFrame } from './transitions.mjs';
 import { approvedUI } from './approved-ui.mjs';
 import { compare } from './compare.mjs';
@@ -42,6 +43,7 @@ const summary = {
   candidate,
   referenceCommit: process.env.PARITY_REF,
   candidateHeadAtCopy: process.env.PARITY_HEAD,
+  harnessHead: process.env.PARITY_HARNESS_HEAD,
   chromium: browser.version(),
   platform: process.platform,
   profile,
@@ -57,7 +59,7 @@ const sameArchive =
     process.env.PARITY_REF &&
     process.env.PARITY_REF === process.env.PARITY_HEAD,
   );
-async function capture(url, s, dir, role) {
+async function capture(url, s, dir, role, inspectPaint = false) {
   const intro = s.motionTime !== undefined,
     reveal = s.revealTime !== undefined,
     motion = intro || reveal;
@@ -300,12 +302,20 @@ async function capture(url, s, dir, role) {
       await writeFile(join(dir, label + '.json.gz'), gzipSync(JSON.stringify(data)));
       return { data, png };
     }
+    async function paintProof(result) {
+      if (!inspectPaint) return result;
+      const initial = result.control ?? result;
+      await repaint(page);
+      const fresh = await read(role + '-repaint');
+      const unchanged = compare(initial.data, fresh.data, initial.png, fresh.png, [], true);
+      return { ...result, fresh, repaintDrift: unchanged.report.differences.length };
+    }
     const original = await read(role);
-    if (sameArchive) return { ...original, control: original };
+    if (sameArchive) return await paintProof({ ...original, control: original });
     if (role === 'candidate') {
       try {
         await page.evaluate(approvedUI, { scene: s, expected });
-        return original;
+        return await paintProof(original);
       } catch (error) {
         if (!error.message.includes('Approved UI:')) throw error;
         return { ...original, violation: error.message.split('\n')[0] };
@@ -314,7 +324,7 @@ async function capture(url, s, dir, role) {
     // The replay constructs the expected DOM only from the archive and fixed
     // fixture. A candidate validation failure cannot relax the reference oracle.
     const changed = await page.evaluate(approvedUI, { scene: s, expected, plan: {} });
-    if (!changed) return { ...original, control: original };
+    if (!changed) return await paintProof({ ...original, control: original });
     if (s.anchor)
       await page.locator(s.anchor).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
     if (intro) {
@@ -333,7 +343,7 @@ async function capture(url, s, dir, role) {
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
-    return { ...original, control: await read('control') };
+    return await paintProof({ ...original, control: await read('control') });
   } finally {
     await context.close();
   }
@@ -345,17 +355,20 @@ try {
     const dir = join(out, id);
     await mkdir(dir, { recursive: true });
     const row = { id };
-    try {
+    async function capturePair(destination, inspectPaint = false) {
       const pair = await Promise.allSettled([
-        capture(reference, scene, dir, 'reference'),
-        capture(candidate, scene, dir, 'candidate'),
+        capture(reference, scene, destination, 'reference', inspectPaint),
+        capture(candidate, scene, destination, 'candidate', inspectPaint),
       ]);
       for (const [idx, result] of pair.entries())
         if (result.status === 'rejected')
           throw Error(['reference', 'candidate'][idx] + ' ' + result.reason.message);
-      const [a, b] = pair.map((r) => r.value);
+      return pair.map((r) => r.value);
+    }
+    try {
+      const [a, b] = await capturePair(dir);
       const scoped = rulesFor(scene, items[0].priceMinor);
-      const raw = compare(a.data, b.data, a.png, b.png, scoped);
+      const raw = compare(a.data, b.data, a.png, b.png, scoped, sameArchive);
       await writeFile(join(dir, 'raw.json.gz'), gzipSync(JSON.stringify(raw.report)));
       if (raw.diff) await writeFile(join(dir, 'raw.png'), raw.diff);
       const { report, diff } =
@@ -373,6 +386,29 @@ try {
         differences: report.differences.length,
         status: report.differences.length || report.pixels ? 'diff' : 'pass',
       });
+      if (report.pixels && !report.differences.length) {
+        // The original strict verdict is final. The second navigation supplies
+        // diagnostic evidence only, even when every repainted pixel matches.
+        try {
+          const destination = join(dir, 'repaint');
+          await mkdir(destination, { recursive: true });
+          const [left, right] = await capturePair(destination, true);
+          const first = compare(left.control.data, right.data, left.control.png, right.png, [], true);
+          const fresh = compare(left.fresh.data, right.fresh.data, left.fresh.png, right.fresh.png, [], true);
+          const proof = {
+            repeatPixels: first.report.pixels,
+            repeatDifferences: first.report.differences.length,
+            repaintPixels: fresh.report.pixels,
+            repaintDifferences: fresh.report.differences.length,
+            referenceStateChanges: left.repaintDrift,
+            candidateStateChanges: right.repaintDrift,
+          };
+          await writeFile(join(destination, 'proof.json'), JSON.stringify(proof, null, 2));
+          row.paint = proof;
+        } catch (error) {
+          row.paint = { error: error.message };
+        }
+      }
     } catch (error) {
       Object.assign(row, { status: 'error', error: error.message });
     }

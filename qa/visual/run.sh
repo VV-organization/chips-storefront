@@ -19,6 +19,11 @@ trap 'exit 130' INT TERM
 ref=$(git -C "$root" rev-parse 'fa74061^{commit}')
 export NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_BASE_PATH='' NEXT_PUBLIC_STATIC_EXPORT=false
 echo "Report $out"
+(cd "$here" && find . \
+  \( -path './node_modules' -o -path './.*' \) -prune -o \
+  -type f \( -name '*.mjs' -o -name '*.json' -o -name '*.sh' \) -exec shasum -a 256 {} + | LC_ALL=C sort -k2) > "$out/harness.inputs.sha256"
+export PARITY_HARNESS_HEAD
+PARITY_HARNESS_HEAD=$(git -C "$root" rev-parse HEAD)
 git -C "$root" archive "$ref" frontend | tar -x -C "$scratch"
 mv "$scratch/frontend" "$scratch/reference"
 # Includes uncommitted local changes and new source files. Never copy local secrets.

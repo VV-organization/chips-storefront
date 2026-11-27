@@ -6,6 +6,7 @@ const normalize = (s) => s?.replace(/[\s\u00a0]+/g, ' ').trim();
 function changedText(node, other, policy) {
   return node.tags
     .map((id) => policy.get(id))
+    .filter(Boolean)
     .find(
       (r) =>
         other.tags.includes(r.id) &&
@@ -19,6 +20,7 @@ function structural(snapshot, key, side, policy) {
   const node = snapshot.nodes[key];
   return node.tags
     .map((id) => policy.get(id))
+    .filter(Boolean)
     .find((rule) => {
       if (rule[side] !== undefined) return normalize(rule[side]) === normalize(node.text);
       if (side === 'removed' && rule.removeChildOf) {
