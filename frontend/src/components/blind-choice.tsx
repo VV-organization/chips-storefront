@@ -12,10 +12,10 @@ import {
   transition,
   type BlindAction,
 } from '@/lib/blind-choice';
-import { hasLiveOffer, loadoutPurchaseState } from '@/lib/loadout';
+import { loadoutPurchaseState } from '@/lib/loadout';
 import { formatMinor, sumPrices } from '@/lib/money';
 import { useShop } from './shop-provider';
-import { Price } from './price';
+import { Price, ProductPrice } from './price';
 import { Icon } from './icon';
 
 // Lives for this document only: client-side navigation keeps it, reload starts fresh.
@@ -227,11 +227,7 @@ export function BlindChoice({ products }: { products: Product[] }) {
                       <Image src={p.imageUrl} alt={p.name} width={300} height={220} />
                       <span className="weapon-name">{p.weapon}</span>
                       <strong>{p.finish}</strong>
-                      {hasLiveOffer(p) ? (
-                        <Price minor={p.priceMinor} />
-                      ) : (
-                        <div className="price">Недоступно</div>
-                      )}
+                      <ProductPrice product={p} />
                       <span className="blind-reveal-link">Рассмотреть ↗</span>
                     </button>
                   ) : null;
@@ -293,7 +289,7 @@ export function BlindChoice({ products }: { products: Product[] }) {
                         <span className="weapon-name">{p.weapon}</span>
                         <h4>{p.finish}</h4>
                         <p>{reason(p)}</p>
-                        <Price minor={p.priceMinor} />
+                        <ProductPrice product={p} />
                       </article>
                     ))}
                   </div>
