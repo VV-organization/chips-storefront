@@ -19,21 +19,30 @@ export function toggleFavorite(id:string){
   write('chips:favorites',JSON.stringify(ids.includes(id)?ids.filter(v=>v!==id):[...ids,id]));
 }
 const key='chips:guest-basket:v1';
-export const guestSnapshot=()=>read(key,'');
+export function guestSnapshot(){
+  const raw=read(key,'');
+  if(raw)return raw;
+  const ids=read('chips:cart','[]');
+  return ids==='[]'?'[]':JSON.stringify({ids,cache:read('chips:cart-products','[]')});
+}
 export type GuestItem={id:string;slug?:string;priceRevision?:string;name:string;game?:Product['game'];marketHashName?:string};
 function item(product:Product):GuestItem{
   return {id:product.id,slug:product.slug,priceRevision:product.priceRevision,name:product.name,game:product.game,marketHashName:product.marketHashName??product.name};
 }
-export function guestItems(catalog:Product[]):GuestItem[]{
-  const raw=guestSnapshot();
-  if(raw){try{const values:unknown=JSON.parse(raw);return Array.isArray(values)?values.filter(row=>row&&typeof row.id==='string'&&typeof row.name==='string'):[];}catch{return [];}}
-  const ids=stringList(read('chips:cart','[]'));
-  let cached:Product[]=[];try{const rows=JSON.parse(read('chips:cart-products','[]'));if(Array.isArray(rows))cached=rows;}catch{}
-  return ids.map(id=>{const p=[...catalog,...cached].find(p=>p?.id===id);return p?{...item(p),priceRevision:undefined}:{id,name:id};});
+export function guestItems(raw:string,catalog:Product[]):GuestItem[]{
+  try{
+    const parsed=JSON.parse(raw);
+    if(Array.isArray(parsed))return parsed.filter(row=>row&&typeof row.id==='string'&&typeof row.name==='string');
+    const ids=stringList(parsed.ids),cached:Product[]=JSON.parse(parsed.cache);
+    return ids.map(id=>{
+      const p=catalog.find(p=>p.id===id)??(Array.isArray(cached)?cached.find(p=>p?.id===id):null);
+      return p?{...item(p),priceRevision:undefined}:{id,name:id};
+    });
+  }catch{return [];}
 }
 export async function editGuest(catalog:Product[],incoming:Product[],remove:string[]=[]){
   const update=()=>{
-    const rows=guestItems(catalog).filter(p=>!remove.includes(p.id)&&!remove.includes(p.slug??p.id));
+    const rows=guestItems(guestSnapshot(),catalog).filter(p=>!remove.includes(p.id)&&!remove.includes(p.slug??p.id));
     const unique=new Map(rows.map(p=>[p.slug??p.id,p]));
     for(const p of incoming)unique.set(p.slug??p.id,item(p));
     if(unique.size>50)throw new Error('Cart limit');
