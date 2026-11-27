@@ -1,10 +1,10 @@
 "use client";
-import {createContext,useCallback,useContext,useEffect,useMemo,useState,useSyncExternalStore,type ReactNode} from "react";
+import {createContext,useCallback,useContext,useEffect,useState,type ReactNode} from "react";
 import Link from "next/link";
 import {usePathname} from "next/navigation";
 import type {Catalog,Product} from "@/lib/types";
 import {CommerceError,request,type Customer,type StoreConfig,type Wallet} from '@/lib/commerce';
-import {read,stringList,subscribe,toggleFavorite} from '@/lib/guest-basket';
+import {useFavorites} from '@/lib/use-favorites';
 import {useShopCart} from '@/lib/use-shop-cart';
 import {useResource} from '@/lib/use-resource';
 import {Modal} from "./modal";
@@ -68,8 +68,7 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
     setPrevious({pathname,owner});setNotice(null);setPreviewProduct(null);setDialog(null);
     if(previous.owner!==owner)setSavedFor('');
   }
-  const rawFavorites=useSyncExternalStore(subscribe,()=>read('chips:favorites','[]'),()=>'[]');
-  const favorites=useMemo(()=>stringList(rawFavorites),[rawFavorites]);
+  const {favorites,toggleFavorite,favoritesError,retryFavorites}=useFavorites(identity,!sessionLoading&&!sessionError,request);
   async function saveTradeUrl(url:string){
     if(!identity)throw new Error('Session expired');
     await request('/me/steam-trade-url',{tradeUrl:url},{method:'PUT',csrf:identity.csrf});
@@ -84,6 +83,7 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
     wallet:wallet.data,walletError:wallet.failed,refreshWallet:wallet.reload,config:config.data,previewProduct,setPreviewProduct,
     notice,dismissNotice:()=>setNotice(null),favorites,toggleFavorite}}>
     {children}
+    {favoritesError&&<div className="cart-notice" role="alert">{favoritesError} <button className="text-link" onClick={retryFavorites}>Повторить</button></div>}
     {!previewProduct&&<CartNotice/>}
     {dialog&&<IdentityDialog mode={dialog} close={()=>setDialog(null)} changed={changed}/>}
     {cart.cartError&&<Modal title="Корзина" onClose={cart.dismissError}><h2>Корзина</h2><p role="alert">{cart.cartError}</p><button className="button primary" onClick={cart.dismissError}>Закрыть</button></Modal>}
