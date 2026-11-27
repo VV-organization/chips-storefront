@@ -13,8 +13,7 @@
     "start:local": "next start --hostname 127.0.0.1 --port 5301",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit",
-    "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "build:pages": "node scripts/build-pages.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
     "next": "16.3.5",
