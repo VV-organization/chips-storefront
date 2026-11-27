@@ -71,12 +71,21 @@ jobs:
           for service in catalog-metadata fulfillment notifications reconciliation; do
             test "$(docker inspect -f '{{.State.Running}}' "$(docker compose ps -q "$service")")" = true
           done
-          asset=$(curl -fsS http://127.0.0.1:3000/ | grep -oE '/_next/static/[^"]+\.js' | sort -u | head -1)
-          test -n "$asset"
-          expected=$(docker compose exec -T frontend sha256sum "/app/.next/static/${asset#/_next/static/}" | cut -d' ' -f1)
-          served=$(curl -fsS "https://chipsloot.com$asset" | sha256sum | cut -d' ' -f1)
-          test "$expected" = "$served"
-          echo "Verified $GITHUB_SHA with public asset $asset ($served)"
+          evidence=$(mktemp -d)
+          trap 'rm -rf "$evidence"' EXIT
+          manifest() {
+            curl -fsS "$1" | grep -oE 'src="/_next/static/[^"]+\.js"' | cut -d'"' -f2 | LC_ALL=C sort -u
+          }
+          manifest http://127.0.0.1:3000/ > "$evidence/local"
+          manifest https://chipsloot.com/ > "$evidence/public"
+          test -s "$evidence/local"
+          cmp "$evidence/local" "$evidence/public"
+          while IFS= read -r asset; do
+            expected=$(docker compose exec -T frontend sha256sum "/app/.next/static/${asset#/_next/static/}" | cut -d' ' -f1)
+            served=$(curl -fsS "https://chipsloot.com$asset" | sha256sum | cut -d' ' -f1)
+            test "$expected" = "$served"
+          done < "$evidence/public"
+          echo "Verified $GITHUB_SHA and $(wc -l < "$evidence/public") public JavaScript assets"
       - name: Remove runtime configuration from checkout
         if: always()
         run: rm -f .env
