@@ -1,0 +1,36 @@
+name: chips-local
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: chips
+      POSTGRES_USER: chips
+      POSTGRES_PASSWORD: chips_local
+    ports:
+      - "127.0.0.1:55471:5432"
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chips -d chips"]
+      interval: 2s
+      retries: 20
+  postgres-test:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: chips_test
+      POSTGRES_USER: chips_test
+      POSTGRES_PASSWORD: chips_test_local
+    ports:
+      - "127.0.0.1:55472:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chips_test -d chips_test"]
+      interval: 2s
+      retries: 20
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:56392:6379"
+volumes:
+  data:
