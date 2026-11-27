@@ -38,3 +38,13 @@ export function filterDiscovery(products:Product[], color:DiscoveryColor, budget
     .filter(product=>budget===null || chipsToRub(product.priceMinor)<=budget);
   return {count:matching.length,items:matching.slice(0,3),invalidBudget:false};
 }
+
+export function paletteView(products: Product[], color: DiscoveryColor, selectedId: string) {
+  const inventory = new Map(products.map(product => [product.id, product]));
+  const pool = curatedColors[color].flatMap(id => {
+    const item = inventory.get(id);
+    return item ? [item] : [];
+  });
+  const index = Math.max(0, pool.findIndex(item => item.id === selectedId));
+  return {pool, index, current:pool[index]};
+}
