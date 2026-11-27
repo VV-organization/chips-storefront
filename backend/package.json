@@ -13,7 +13,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "smoke:commerce": "vitest run --config vitest.integration.config.ts src/smoke/commerce-flow.integration.spec.ts",
     "acceptance:readiness": "tsx src/provider-acceptance-readiness.ts",
-    "acceptance:sih-catalog": "vitest run --config vitest.integration.config.ts src/modules/providers/sih/sih.sandbox.integration.spec.ts",
+    "acceptance:sih-catalog": "CHIPS_LIVE_CATALOG_ACCEPTANCE=explicit vitest run --config vitest.integration.config.ts src/modules/providers/sih/sih.sandbox.integration.spec.ts",
     "pricing:configure": "node --env-file-if-exists=.env dist/pricing-configure.js",
     "catalog:promote-sih": "tsx src/catalog-promote-sih.ts",
     "catalog:sync-all-games": "tsx src/catalog-sync-all-games.ts",

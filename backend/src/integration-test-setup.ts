@@ -1,3 +1,4 @@
+import "./test-support/isolated-environment";
 import { requireSafeTestDatabase } from './common/database/test-database';
 import { Pool, type PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -5,6 +6,7 @@ import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { beforeAll, afterAll } from 'vitest';
 
 const target = requireSafeTestDatabase(process.env.CHIPS_TEST_DATABASE_URL);
+process.env.DATABASE_URL = target;
 const pool = new Pool({ connectionString: target, max: 1, connectionTimeoutMillis: 5000 });
 let client: PoolClient | undefined;
 

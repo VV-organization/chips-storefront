@@ -18,7 +18,7 @@ function hashIdentity(item: SihSupplierItem): string {
     .slice(0, 16);
 }
 
-describe.skipIf(apiKeyFile === undefined)("SIH sandbox catalog acceptance", () => {
+describe.skipIf(process.env.CHIPS_LIVE_CATALOG_ACCEPTANCE !== 'explicit' || apiKeyFile === undefined)("SIH sandbox catalog acceptance", () => {
   it.each(acceptedGames)("fetches inventory and a point minimum for %s", async (game) => {
     if (apiKeyFile === undefined) throw new Error("SIH_API_KEY_FILE_REQUIRED");
     const narrowedApiKeyFile = apiKeyFile;
