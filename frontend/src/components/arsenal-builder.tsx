@@ -8,7 +8,7 @@ import { slots, hasLiveOffer } from '@/lib/loadout';
 import { formatMinor, chipsToRub, parseAmount } from '@/lib/money';
 import { Icon } from './icon';
 import { ChoicePanel } from './choice-panel';
-import { Price } from './price';
+import { Price, ProductPrice } from './price';
 import { useShop } from './shop-provider';
 const labels = ['Пистолет', 'Винтовка', 'Нож'];
 export function ArsenalBuilder({ products }: { products: Product[] }) {
@@ -58,7 +58,7 @@ export function ArsenalBuilder({ products }: { products: Product[] }) {
                   </button>
                   <span className="weapon-name">{p.weapon}</span>
                   <h3>{p.finish}</h3>
-                  {hasLiveOffer(p) ? <Price minor={p.priceMinor} /> : <div className="price">Недоступно</div>}
+                  <ProductPrice product={p} />
                 </>
               )}
               <ChoicePanel
@@ -100,11 +100,7 @@ export function ArsenalBuilder({ products }: { products: Product[] }) {
           <div className="loadout-summary">
             <div>
               <span className="fine-print">ТРИ ПРЕДМЕТА</span>
-              {quote ? (
-                <Price minor={quote.chips} large />
-              ) : (
-                <div className="price price-large">Недоступно</div>
-              )}
+              <Price minor={quote?.chips ?? null} large />
             </div>
             <div>
               <div className={`budget-status ${quote?.withinBudget ? 'within' : ''}`} role="status">
