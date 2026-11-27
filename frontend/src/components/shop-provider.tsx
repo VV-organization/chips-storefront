@@ -43,8 +43,9 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
     async function load(){
       setSessionLoading(true);setSessionError('');
       try{
-        const user=await request<Customer>('/session/me',undefined,{signal:controller.signal});
         const {token}=await request<{token:string}>('/session/csrf',undefined,{signal:controller.signal});
+        const user=await request<Customer>('/session/me',undefined,{signal:controller.signal});
+        if(!token||!user.id||typeof user.steam?.connected!=='boolean')throw new Error('Invalid session');
         if(!controller.signal.aborted)setIdentity(previous=>previous?.csrf===token&&JSON.stringify(previous.user)===JSON.stringify(user)?previous:{user,csrf:token});
       }catch(error){
         if(controller.signal.aborted)return;
@@ -71,7 +72,8 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
   const {favorites,toggleFavorite,favoritesError,retryFavorites}=useFavorites(identity,!sessionLoading&&!sessionError,request);
   async function saveTradeUrl(url:string){
     if(!identity)throw new Error('Session expired');
-    await request('/me/steam-trade-url',{tradeUrl:url},{method:'PUT',csrf:identity.csrf});
+    const result=await request<{configured:boolean}>('/me/steam-trade-url',{tradeUrl:url},{method:'PUT',csrf:identity.csrf});
+    if(result?.configured!==true)throw new Error('Trade URL was not confirmed');
     setSavedFor(identity.user.id);trade.reload();
   }
   function changed(){
