@@ -1,0 +1,10 @@
+*
+!package.json
+!package-lock.json
+!tsconfig*.json
+!drizzle.config.ts
+!drizzle/
+!drizzle/**
+!src/
+!src/**
+!docker-entrypoint.sh

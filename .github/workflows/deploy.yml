@@ -1,0 +1,68 @@
+name: Chips CI and deployment
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: chips_test
+          POSTGRES_USER: chips_test
+          POSTGRES_PASSWORD: chips_test_local_only
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U chips_test -d chips_test"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+      - run: npm ci --prefix backend
+      - run: npm run verify --prefix backend
+      - run: npm run test:integration --prefix backend
+        env:
+          CHIPS_TEST_DATABASE_URL: postgres://chips_test:chips_test_local_only@127.0.0.1:5432/chips_test
+      - run: npm ci --prefix frontend
+      - run: npm test --prefix frontend
+      - run: npm run typecheck --prefix frontend
+      - run: npm run lint --prefix frontend
+      - run: npm run build --prefix frontend
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: verify
+    runs-on: [self-hosted, chips-storefront-stage]
+    concurrency:
+      group: chips-storefront-stage
+      cancel-in-progress: false
+    env:
+      COMPOSE_PARALLEL_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare runtime configuration
+        run: install -m 600 ~/.envs/chips-storefront/.env .env
+      - name: Build application images
+        run: docker compose build
+      - name: Migrate and start services
+        run: docker compose up -d
+      - name: Remove runtime configuration from checkout
+        if: always()
+        run: rm -f .env
