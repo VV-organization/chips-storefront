@@ -232,8 +232,7 @@ export function CatalogView() {
         <section className="catalog-results" aria-label="Результаты поиска" aria-busy={loading && !error}>
           <div className="catalog-results-bar">
             <div className="results-count" role="status">
-              <span>{catalog ? total.toLocaleString('ru') : '—'}</span> {itemNoun(total)} ·{' '}
-              {selectedGame.name}
+              <span>{catalog ? total.toLocaleString('ru') : '—'}</span> {itemNoun(total)} · {selectedGame.name}
             </div>
             <button
               className={`saved-filter ${saved ? 'active' : ''}`}
