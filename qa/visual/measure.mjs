@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { chromium } from 'playwright';
@@ -21,9 +21,17 @@ const [sceneFilter, sizeFilter] = only?.split('@') ?? [];
 const allTasks = matrix(profile).filter(
   (s) => (!sceneFilter || s.name === sceneFilter) && (!sizeFilter || s.w + 'x' + s.h === sizeFilter),
 );
+const selections = process.env.PARITY_CASE_IDS
+  ? new Set(JSON.parse(await readFile(process.env.PARITY_CASE_IDS, 'utf8')))
+  : null;
+if (selections) {
+  const ids = new Set(allTasks.map(s => s.name + '-' + s.w + 'x' + s.h));
+  for (const id of selections) assert(ids.has(id), 'Unknown case: ' + id);
+}
+const eligible = selections ? allTasks.filter(s => selections.has(s.name + '-' + s.w + 'x' + s.h)) : allTasks;
 const [shard, total] = (process.env.PARITY_SHARD ?? '1/1').split('/').map(Number);
 assert(Number.isInteger(shard) && Number.isInteger(total) && shard >= 1 && shard <= total);
-const tasks = allTasks.filter((_, i) => i % total === shard - 1);
+const tasks = eligible.filter((_, i) => i % total === shard - 1);
 assert(tasks.length, 'No matching cases');
 const jobs = Number(process.env.PARITY_JOBS ?? 2);
 assert(Number.isInteger(jobs) && jobs >= 1 && jobs <= 8);
@@ -79,6 +87,31 @@ async function capture(url, s, dir, role) {
     page.on('pageerror', (e) => errors.push(e.message));
     if (reveal)
       await page.addInitScript((time) => {
+        // A short catalog loader can expose the footer for a single frame. Start
+        // visibility effects on the fixture's loaded grid on both navigations.
+        const Native = window.IntersectionObserver;
+        let pending = new Map();
+        window.IntersectionObserver = class extends Native {
+          observe(target) {
+            if (!pending) return super.observe(target);
+            if (!pending.has(this)) pending.set(this, new Set());
+            pending.get(this).add(target);
+          }
+          unobserve(target) {
+            pending?.get(this)?.delete(target);
+            super.unobserve(target);
+          }
+          disconnect() {
+            pending?.delete(this);
+            super.disconnect();
+          }
+        };
+        window.__visualObserveCatalog = () => {
+          const waiting = pending;
+          pending = null;
+          for (const [observer, targets] of waiting)
+            for (const target of targets) if (target.isConnected) observer.observe(target);
+        };
         const animate = Element.prototype.animate;
         Element.prototype.animate = function (...args) {
           const a = animate.apply(this, args);
@@ -171,6 +204,11 @@ async function capture(url, s, dir, role) {
       }, s.motionTime);
       assert(n >= 2, 'Missing native intro animations');
     } else if (reveal) {
+      await page.waitForLoadState('networkidle');
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        window.__visualObserveCatalog();
+      });
       // Capture the native page-entry animations as they are created, including those
       // that run on pseudo-elements. Hold the identical local effect time on both pages.
       await page.waitForFunction(
@@ -279,6 +317,18 @@ async function capture(url, s, dir, role) {
     if (!changed) return { ...original, control: original };
     if (s.anchor)
       await page.locator(s.anchor).evaluate((el) => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    if (intro) {
+      // Allow the original storefront's MutationObserver to register the appended
+      // FAQ nodes. Moving a section can restart its CSS animations in Chromium.
+      // Sample those native effects at the same checkpoint as the untouched page.
+      await page.evaluate(time => {
+        window.__visualStep(time);
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = time;
+        }
+      }, s.motionTime);
+    }
     if (!motion)
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
