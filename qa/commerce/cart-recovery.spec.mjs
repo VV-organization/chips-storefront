@@ -76,3 +76,13 @@ test('session renewal preserves the original key after an ambiguous purchase',as
   expect(new Set(attempts.map(attempt=>attempt.key)).size).toBe(1);
   expect(fixture.orders).toHaveLength(1);
 });
+
+test('an interrupted session read recovers the cart without a page reload',async({context,page,fixture})=>{
+  await seedCustomer(context);
+  fixture.slugs=[products[0].slug];
+  fixture.failOnce('/session/csrf',503);
+  await page.goto('/cart');
+  await expect(page.locator('.cart-item')).toHaveCount(1);
+  expect(fixture.reads('GET','/session/csrf').length).toBeGreaterThanOrEqual(2);
+  expect(fixture.reads('POST','/cart/items/merge')).toHaveLength(0);
+});

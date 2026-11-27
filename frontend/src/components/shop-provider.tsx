@@ -23,6 +23,13 @@ type Shop=Catalog & ReturnType<typeof useShopCart> & {
 const ShopContext=createContext<Shop|null>(null);
 export function useShop(){const value=useContext(ShopContext);if(!value)throw new Error("Missing shop");return value;}
 
+async function readIdentity(signal:AbortSignal):Promise<Identity>{
+  const {token}=await request<{token:string}>('/session/csrf',undefined,{signal});
+  const user=await request<Customer>('/session/me',undefined,{signal});
+  if(!token||!user.id||typeof user.steam?.connected!=='boolean')throw new Error('Invalid session');
+  return {user,csrf:token};
+}
+
 export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactNode}) {
   const pathname=usePathname();
   const [identity,setIdentity]=useState<Identity|null>(null);
@@ -43,10 +50,13 @@ export function ShopProvider({catalog,children}:{catalog:Catalog;children:ReactN
     async function load(){
       setSessionLoading(true);setSessionError('');
       try{
-        const {token}=await request<{token:string}>('/session/csrf',undefined,{signal:controller.signal});
-        const user=await request<Customer>('/session/me',undefined,{signal:controller.signal});
-        if(!token||!user.id||typeof user.steam?.connected!=='boolean')throw new Error('Invalid session');
-        if(!controller.signal.aborted)setIdentity(previous=>previous?.csrf===token&&JSON.stringify(previous.user)===JSON.stringify(user)?previous:{user,csrf:token});
+        let identity:Identity;
+        try{identity=await readIdentity(controller.signal);}
+        catch(error){
+          if(controller.signal.aborted||!(error instanceof TypeError||error instanceof CommerceError&&error.status>=500))throw error;
+          identity=await readIdentity(controller.signal);
+        }
+        if(!controller.signal.aborted)setIdentity(previous=>previous?.csrf===identity.csrf&&JSON.stringify(previous.user)===JSON.stringify(identity.user)?previous:identity);
       }catch(error){
         if(controller.signal.aborted)return;
         setIdentity(null);

@@ -15,7 +15,8 @@ function usePayment(kind:'top-up'|'steam-refill',returnToCart=false){
   async function start(body:object,total:number){
     if(lock.current)return;
     setMessage('');
-    if(shop.sessionLoading||shop.sessionError){setMessage('Не удалось проверить сессию. Повторите через минуту.');return;}
+    if(shop.sessionLoading){setMessage('Проверяем сессию. Повторите через несколько секунд.');return;}
+    if(shop.sessionError){shop.refreshSession();setMessage('Обновляем данные сессии. Повторите через несколько секунд.');return;}
     if(kind==='top-up'&&!shop.user?.steam.connected){shop.login();return;}
     const enabled=kind==='top-up'?shop.config?.capabilities.walletTopUpEnabled:shop.user?shop.config?.capabilities.steamRefillEnabled:shop.config?.capabilities.guestSteamRefillEnabled;
     if(!enabled){setMessage('Пополнение временно недоступно. Попробуйте позже.');return;}
