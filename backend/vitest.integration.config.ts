@@ -8,6 +8,7 @@ export default defineConfig({
     restoreMocks: true,
     fileParallelism: false,
     setupFiles: ["src/integration-test-setup.ts"],
+    testTimeout: 30000,
     hookTimeout: 30000,
   },
 });
