@@ -4,5 +4,5 @@
     "rootDir": "src"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/integration-test-setup.ts", "dist", "node_modules"]
+  "exclude": ["src/**/*.spec.ts", "src/**/*.test.ts", "src/integration-test-setup.ts", "src/test-support", "dist", "node_modules"]
 }
