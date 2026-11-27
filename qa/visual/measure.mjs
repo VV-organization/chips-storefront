@@ -131,6 +131,7 @@ async function capture(url, s, dir, role, approval) {
     if (s.name === 'item' || s.name.startsWith('item-'))
       assert((await page.locator('.detail-content h1').innerText()).includes(fixture.finish), 'Wrong item');
     if (intro) {
+      await page.evaluate(() => document.fonts.ready);
       await page.waitForFunction(() => document.querySelector('[data-motion-state]'), null, { polling: 25 });
       await page.waitForFunction(
         () =>

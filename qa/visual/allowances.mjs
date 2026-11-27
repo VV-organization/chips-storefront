@@ -142,6 +142,11 @@ export function cartExpectations(scene, totalMinor) {
   const missing = scene.auth && scene.cart ? BigInt(totalMinor) - funds : 0n;
   const format = (minor) => (Number(minor) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
   return {
+    topupHref:
+      missing > 0n
+        ? '/account?tab=balance&returnTo=cart&amount=' +
+          (Number(missing < 1700n ? 1700n : missing) / 100).toFixed(2).replace(/\.00$/, '')
+        : '',
     balance: scene.auth && scene.cart ? 'Ваш баланс: ' + format(funds) + ' Chips' : '',
     shortfall:
       missing > 0n

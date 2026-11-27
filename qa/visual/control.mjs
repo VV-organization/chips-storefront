@@ -29,7 +29,7 @@ export function approvedControl({ rules, expected, plan }) {
       for (const node of nodes.slice(1)) node.remove();
     }
   }
-  for (const rule of rules.filter((r) => r.text || r.toText)) {
+  for (const rule of rules.filter((r) => (r.text || r.toText) && r.id !== 'cart-funds')) {
     for (const [i, el] of document.querySelectorAll(rule.selector).entries()) {
       const after = rule.text?.[1] ?? rule.toText;
       step(rule.id + '-' + i, normalized(own(el)) === normalized(after), () =>
@@ -92,13 +92,18 @@ export function approvedControl({ rules, expected, plan }) {
   const cta = q('.cart-page .order-summary > .button.primary.full');
   step(
     'cart-funds-link',
-    expected.shortfall && cta?.localName === 'a' && cta.textContent === 'Пополнить баланс',
+    expected.shortfall &&
+      cta?.localName === 'a' &&
+      cta.textContent.trim() === 'Пополнить баланс' &&
+      cta.getAttribute('href') === expected.topupHref,
     () => {
       if (cta?.localName !== 'button' || cta.textContent.trim() !== 'Купить предметы') return;
       const link = document.createElement('a');
       link.className = 'button primary full';
-      link.href = '/account';
+      link.href = expected.topupHref;
       link.textContent = 'Пополнить баланс';
+      const arrow = cta.querySelector(':scope > svg');
+      if (arrow) link.append(arrow.cloneNode(true));
       cta.replaceWith(link);
     },
   );
