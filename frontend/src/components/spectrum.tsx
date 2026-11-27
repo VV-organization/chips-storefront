@@ -6,7 +6,7 @@ import type { Product } from '@/lib/types';
 import { productHref } from '@/lib/games';
 import { paletteView, type DiscoveryColor } from '@/lib/discovery';
 import { useShop } from './shop-provider';
-import { Price } from './price';
+import { ProductPrice } from './price';
 import { CartAction } from './products';
 import { Icon } from './icon';
 const palettes = [
@@ -50,7 +50,7 @@ export function Spectrum({ products }: { products: Product[] }) {
             <Link href={productHref(current)}>{current.finish}</Link>
           </h3>
           <p>{current.condition}</p>
-          <Price minor={current.priceMinor} />
+          <ProductPrice product={current} />
           <div className="spectrum-actions">
             <CartAction product={current} added={added} />
             <button
