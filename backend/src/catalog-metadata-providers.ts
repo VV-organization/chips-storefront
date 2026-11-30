@@ -16,10 +16,8 @@ export function createCatalogMetadataProviderRegistry(): CatalogMetadataProvider
       requestTimeoutMs: 60_000,
     }),
     new Tf2AutobotClient({
-      concurrency: 4,
-      maximumBodyBytes: 256 * 1024,
-      requestTimeoutMs: 10_000,
-      runTimeoutMs: 295_000,
+      maximumBodyBytes: 64 * 1024 * 1024,
+      requestTimeoutMs: 60_000,
     }),
   ]);
 }

@@ -4,7 +4,7 @@ import { normalizeCatalogDescription } from "../../catalog-description";
 import type { CatalogMetadataItemInput } from "../../catalog-metadata.types";
 import type { CatalogMetadataProviderResult } from "../metadata/catalog-metadata-provider";
 
-export const TF2_AUTOBOT_SOURCE_URL = "https://schema.autobot.tf/getItem/fromName";
+export const TF2_AUTOBOT_SOURCE_URL = "https://schema.autobot.tf/schema";
 
 const maxTargets = 100_000;
 const maxDefindex = 2_147_483_647;
@@ -96,7 +96,8 @@ export function parseTf2AutobotItem(document: unknown, targetMarketHashName: str
     marketHashName: target,
     providerItemId: providerItemIdentity(source.defindex, target),
     title: target,
-    description: normalizeCatalogDescription(optionalText(source.item_description, 65_536)),
+    description: normalizeCatalogDescription(optionalText(typeof source.item_description === "string"
+      ? source.item_description.trim() : source.item_description, 65_536)),
     categoryName: typeName,
     productType: typeName,
     rarityName: null,
@@ -128,7 +129,7 @@ export function createTf2AutobotSnapshot(
     const item = byTarget.get(target);
     return item === undefined ? [] : [item];
   });
-  const sourceHash = createHash("sha256");
+  const sourceHash = createHash("sha256").update(TF2_AUTOBOT_SOURCE_URL).update("\n");
   for (const target of targetNames) {
     const item = byTarget.get(target);
     sourceHash.update(JSON.stringify(item ?? { marketHashName: target, unmatched: true })).update("\n");

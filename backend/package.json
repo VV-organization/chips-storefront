@@ -36,6 +36,7 @@
     "@nestjs/core": "^11.1.6",
     "@nestjs/platform-express": "^11.1.6",
     "@nestjs/swagger": "^11.2.0",
+    "@tf2autobot/tf2-schema": "4.9.1",
     "bullmq": "^5.58.0",
     "drizzle-orm": "0.45.2",
     "ioredis": "^5.7.0",

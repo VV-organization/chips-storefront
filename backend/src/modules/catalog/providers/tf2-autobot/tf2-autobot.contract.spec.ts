@@ -22,7 +22,7 @@ describe("TF2 Autobot metadata contract", () => {
       provider: "tf2_autobot",
       game: "tf2",
       locale: "en",
-      sourceUrl: "https://schema.autobot.tf/getItem/fromName",
+      sourceUrl: "https://schema.autobot.tf/schema",
       sourceItemCount: 1,
       filteredOutCount: 0,
     });

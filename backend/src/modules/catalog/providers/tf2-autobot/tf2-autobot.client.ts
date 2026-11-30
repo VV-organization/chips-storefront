@@ -1,45 +1,71 @@
+import { createHash } from "node:crypto";
+import type { ReadableStreamReadResult } from "node:stream/web";
+import SchemaManager from "@tf2autobot/tf2-schema";
+
 import type { CatalogMetadataItemInput } from "../../catalog-metadata.types";
 import { CatalogMetadataProviderUnavailableError, type CatalogMetadataFetchCommand, type CatalogMetadataProvider, type CatalogMetadataProviderResult } from "../metadata/catalog-metadata-provider";
 import { createTf2AutobotSnapshot, parseTf2AutobotItem, TF2_AUTOBOT_SOURCE_URL } from "./tf2-autobot.contract";
 
-const contentTypePattern = /^application\/json(?:\s*;\s*charset=utf-8)?$/i;
-const maximumMetadataTargets = 100_000;
-
 export type Tf2AutobotClientOptions = {
-  concurrency: number;
   maximumBodyBytes: number;
   requestTimeoutMs: number;
-  runTimeoutMs: number;
 };
 
-function unavailable(): CatalogMetadataProviderUnavailableError {
-  return new CatalogMetadataProviderUnavailableError();
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function validateTargets(targets: readonly string[]): readonly string[] {
-  if (
-    !Array.isArray(targets) ||
-    targets.length === 0 ||
-    targets.length > maximumMetadataTargets ||
-    targets.some((target) => typeof target !== "string" || target.length === 0 || target.length > 512 || target.trim() !== target)
-  ) {
-    throw new Error("CATALOG_METADATA_PROVIDER_REQUEST_INVALID");
-  }
-  return Array.from(new Set<string>(targets)).sort((left, right) => left.localeCompare(right));
-}
-
-async function boundedJson(response: Response, maximumBodyBytes: number): Promise<unknown> {
-  const declaredLength = response.headers.get("content-length");
-  if (declaredLength !== null && (!/^(?:0|[1-9][0-9]*)$/.test(declaredLength) || BigInt(declaredLength) > maximumBodyBytes)) {
-    await response.body?.cancel().catch(() => undefined);
+async function readSchema(response: Response, limit: number) {
+  const contentLength = response.headers.get("content-length");
+  if (!response.body || (contentLength !== null && (!/^\d+$/.test(contentLength) || BigInt(contentLength) > limit))) {
+    await response.body?.cancel();
     throw new Error("CATALOG_METADATA_TF2_AUTOBOT_BODY_INVALID");
   }
-  const body = await response.arrayBuffer();
-  if (body.byteLength > maximumBodyBytes) throw new Error("CATALOG_METADATA_TF2_AUTOBOT_BODY_INVALID");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  const reader = response.body.getReader();
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)) as unknown;
-  } catch {
+    for (;;) {
+      const { done, value } = await reader.read() as ReadableStreamReadResult<Uint8Array>;
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) {
+        await reader.cancel();
+        throw new Error("CATALOG_METADATA_TF2_AUTOBOT_BODY_INVALID");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const body = Buffer.concat(chunks, bytes);
+  const document: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  if (!isRecord(document) || typeof document.version !== "string" || !/^4\.\d+\.\d+$/.test(document.version) ||
+      typeof document.time !== "number" || !Number.isSafeInteger(document.time) || document.time <= 0 ||
+      !isRecord(document.raw) || !isRecord(document.raw.schema) || !Array.isArray(document.raw.schema.items) ||
+      !document.raw.schema.items.length || !isRecord(document.raw.items_game) || !isRecord(document.raw.items_game.items)) {
     throw new Error("CATALOG_METADATA_TF2_AUTOBOT_BODY_INVALID");
+  }
+  return {
+    schema: new SchemaManager.Schema({ version: document.version, raw: document.raw, time: document.time }),
+    metadata: { schemaVersion: document.version, schemaTime: document.time, schemaItemCount: document.raw.schema.items.length,
+      schemaSha256: createHash("sha256").update(body).digest("hex") },
+  };
+}
+
+function resolveItem(schema: SchemaManager.Schema, target: string): CatalogMetadataItemInput | null {
+  // Use the same resolver as the upstream /getItem/fromName route. Only market
+  // names that round-trip or exactly identify the base row can use its metadata.
+  const parsed = schema.getItemObjectFromName(target);
+  if (!Number.isSafeInteger(parsed.defindex)) return null;
+  const item = schema.getItemByDefindex(parsed.defindex);
+  if (!item) return null;
+  if (target !== item.item_name && schema.getName(parsed, true, false, true)?.toLowerCase() !== target.toLowerCase()) return null;
+  try {
+    return parseTf2AutobotItem({ success: true, schemaItems: item }, target);
+  } catch (error) {
+    if (error instanceof Error && error.message === "CATALOG_METADATA_TF2_AUTOBOT_ITEM_INVALID") return null;
+    throw error;
   }
 }
 
@@ -49,86 +75,35 @@ export class Tf2AutobotClient implements CatalogMetadataProvider {
   readonly provider = "tf2_autobot" as const;
 
   constructor(private readonly options: Tf2AutobotClientOptions) {
-    if (
-      !Number.isSafeInteger(options.concurrency) ||
-      options.concurrency < 1 ||
-      options.concurrency > 8 ||
-      !Number.isSafeInteger(options.maximumBodyBytes) ||
-      options.maximumBodyBytes < 1_024 ||
-      options.maximumBodyBytes > 1_048_576 ||
-      !Number.isSafeInteger(options.requestTimeoutMs) ||
-      options.requestTimeoutMs < 500 ||
-      options.requestTimeoutMs > 30_000 ||
-      !Number.isSafeInteger(options.runTimeoutMs) ||
-      options.runTimeoutMs < 500 ||
-      options.runTimeoutMs > 595_000
-    ) {
+    if (!Number.isSafeInteger(options.maximumBodyBytes) || options.maximumBodyBytes < 1_024 || options.maximumBodyBytes > 128 * 1024 * 1024 ||
+        !Number.isSafeInteger(options.requestTimeoutMs) || options.requestTimeoutMs < 500 || options.requestTimeoutMs > 120_000) {
       throw new Error("TF2_AUTOBOT_CLIENT_OPTIONS_INVALID");
     }
   }
 
   async fetch(command: CatalogMetadataFetchCommand): Promise<CatalogMetadataProviderResult> {
-    if (command.game !== this.game || command.locale !== this.locale) {
+    const names = command.marketHashNames;
+    if (command.game !== this.game || command.locale !== this.locale || !Array.isArray(names) || !names.length || names.length > 100_000 ||
+        names.some(name => typeof name !== "string" || !name.length || name.length > 512 || name.trim() !== name)) {
       throw new Error("CATALOG_METADATA_PROVIDER_REQUEST_INVALID");
     }
-    const targets = validateTargets(command.marketHashNames);
-    const results: CatalogMetadataItemInput[] = [];
-    const controller = new AbortController();
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.options.runTimeoutMs)]);
-    let nextTarget = 0;
-    const worker = async (): Promise<void> => {
-      try {
-        while (nextTarget < targets.length) {
-          if (signal.aborted) throw unavailable();
-          const target = targets[nextTarget++];
-          if (target === undefined) break;
-          const item = await this.fetchOne(target, signal);
-          if (item !== null) results.push(item);
-        }
-      } catch (error) {
-        controller.abort();
-        throw error;
-      }
-    };
-    const workers = await Promise.allSettled(Array.from({ length: Math.min(this.options.concurrency, targets.length) }, worker));
-    const failure = workers.find((result) => result.status === "rejected");
-    if (failure?.status === "rejected" || results.length === 0) throw unavailable();
-    return createTf2AutobotSnapshot(targets, results, new Date());
-  }
-
-  private async fetchOne(targetMarketHashName: string, runSignal: AbortSignal): Promise<CatalogMetadataItemInput | null> {
-    const url = new URL(`${TF2_AUTOBOT_SOURCE_URL}/${encodeURIComponent(targetMarketHashName)}`);
-    let response: Response;
-    try {
-      response = await fetch(url, {
-        headers: { accept: "application/json" },
-        redirect: "error",
-        signal: AbortSignal.any([runSignal, AbortSignal.timeout(this.options.requestTimeoutMs)]),
-      });
-    } catch {
-      throw unavailable();
+    const timeoutMs = Math.min(this.options.requestTimeoutMs, (command.deadlineAtMs ?? Infinity) - Date.now());
+    if (timeoutMs <= 0) throw new CatalogMetadataProviderUnavailableError();
+    const response = await fetch(TF2_AUTOBOT_SOURCE_URL, {
+      headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(timeoutMs),
+    }).catch(() => { throw new CatalogMetadataProviderUnavailableError(); });
+    if (!response.ok || response.status !== 200 || response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
+      await response.body?.cancel();
+      throw new CatalogMetadataProviderUnavailableError();
     }
-    if (response.status === 404) {
-      await response.body?.cancel().catch(() => undefined);
-      return null;
+    const { schema, metadata } = await readSchema(response, this.options.maximumBodyBytes);
+    const targets = [...new Set<string>(names)];
+    const items: CatalogMetadataItemInput[] = [];
+    for (const name of targets) {
+      const item = resolveItem(schema, name);
+      if (item) items.push(item);
     }
-    if (!response.ok || response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      throw unavailable();
-    }
-    const contentType = response.headers.get("content-type")?.trim() ?? "";
-    if (!contentTypePattern.test(contentType)) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new Error("CATALOG_METADATA_TF2_AUTOBOT_CONTENT_TYPE_INVALID");
-    }
-    const document = await boundedJson(response, this.options.maximumBodyBytes);
-    try {
-      return parseTf2AutobotItem(document, targetMarketHashName);
-    } catch (error) {
-      // A market variant without matching schema/type/image stays unpublished.
-      // Transport failures and malformed response bodies still abort the snapshot.
-      if (error instanceof Error && error.message === "CATALOG_METADATA_TF2_AUTOBOT_ITEM_INVALID") return null;
-      throw error;
-    }
+    if (!items.length) throw new CatalogMetadataProviderUnavailableError();
+    return { ...createTf2AutobotSnapshot(targets, items, new Date()), metadata };
   }
 }
