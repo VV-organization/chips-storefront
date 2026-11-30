@@ -42,6 +42,17 @@ describe("SCMM metadata contract", () => {
   });
 
   it.each([
+    { workshopFileId: 234 },
+    { itemShortName: "different.base" },
+  ])("fingerprints changes to shared class identity (%j) independently of page order", (change) => {
+    const original = [door, { ...door, id: 3537763524 }];
+    const changed = original.map(row => ({ ...row, ...change }));
+    const hash = snapshot(changed).sourceHash;
+    expect(hash).not.toBe(snapshot(original).sourceHash);
+    expect(snapshot(changed.reverse()).sourceHash).toBe(hash);
+  });
+
+  it.each([
     { workshopFileId: 0 },
     { workshopFileId: 234 },
     { description: "Different description" },

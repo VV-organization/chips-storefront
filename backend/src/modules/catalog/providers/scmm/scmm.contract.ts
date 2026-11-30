@@ -248,6 +248,7 @@ function toMetadataItem(item: MatchedScmmItem): CatalogMetadataItemInput {
 function canonicalHashRow(item: ScmmSourceItem): string {
   return JSON.stringify({
     appId: item.appId,
+    baseTypeKey: item.baseTypeKey,
     categoryName: item.categoryName,
     description: item.description,
     imageUrl: item.imageUrl,
@@ -255,6 +256,7 @@ function canonicalHashRow(item: ScmmSourceItem): string {
     name: item.name,
     providerItemId: item.providerItemId,
     typeName: item.typeName,
+    workshopFileId: item.workshopFileId,
   });
 }
 
