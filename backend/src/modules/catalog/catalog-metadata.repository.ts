@@ -163,8 +163,9 @@ export class CatalogMetadataRepository {
     provider: CatalogMetadataProviderKey,
     game: CatalogGame,
     locale: CatalogMetadataLocale,
+    db: CatalogTransaction = this.database,
   ): Promise<CatalogMetadataSnapshot | null> {
-    const result = await this.database.query<{
+    const result = await db.query<{
       id: string;
       provider: CatalogMetadataProviderKey;
       game: CatalogGame;

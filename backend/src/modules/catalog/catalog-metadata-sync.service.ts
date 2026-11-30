@@ -4,7 +4,7 @@ import { DatabaseService } from "../../common/database/database.service";
 import { getCatalogGameDefinition, isCatalogGame, type CatalogGame } from "./catalog-game";
 import type { CatalogMetadataItemInput } from "./catalog-metadata.types";
 import { CatalogMetadataRepository } from "./catalog-metadata.repository";
-import { lockCatalogGame, readCatalogFreshness, type CatalogTransaction } from "./catalog-publication.repository";
+import { lockCatalogGame, type CatalogTransaction } from "./catalog-publication.repository";
 import { normalizeSkin } from "./catalog-normalization";
 import { CatalogSupplierSyncService } from "./catalog-supplier-sync.service";
 import type { CatalogMetadataProvider, CatalogMetadataProviderResult } from "./providers/metadata/catalog-metadata-provider";
@@ -98,9 +98,15 @@ export class CatalogMetadataSyncService {
 
     return this.database.transaction(async tx => {
       await lockCatalogGame(tx, command.game);
-      const freshness = await readCatalogFreshness(tx, command.game);
-      if (freshness.metadataObservedAt && new Date(freshness.metadataObservedAt) >= observedAt) {
-        throw new Error("CATALOG_METADATA_SYNC_STALE");
+      const latest = await this.metadata.getLatestMetadataSnapshot(providerResult.provider, command.game, definition.metadataLocale, tx);
+      if (latest && latest.observedAt >= observedAt) throw new Error("CATALOG_METADATA_SYNC_STALE");
+      if (providerResult.provider === "tf2_autobot") {
+        const schemaTime = providerResult.metadata.schemaTime;
+        if (typeof schemaTime !== "number" || !Number.isSafeInteger(schemaTime) || schemaTime <= 0) {
+          throw new Error("CATALOG_METADATA_SYNC_INVALID_SCHEMA_TIME");
+        }
+        const lastSchemaTime = latest?.metadata.schemaTime;
+        if (typeof lastSchemaTime === "number" && schemaTime < lastSchemaTime) throw new Error("CATALOG_METADATA_SYNC_STALE");
       }
       const currentTargets = await this.activeSihMarketHashNames(tx, command.game);
       if (currentTargets.length !== targets.size || currentTargets.some(name => !targets.has(name))) {

@@ -97,6 +97,52 @@ describe.skipIf(!databaseUrl)("catalog metadata sync", () => {
     await expect(delayed).rejects.toThrow("CATALOG_METADATA_SYNC_STALE");
   });
 
+  it("keeps committed TF2 metadata and products when a later fetch serves an older provider schema", async () => {
+    const suppliers = app.get(CatalogSupplierSyncService);
+    const sync = app.get(CatalogMetadataSyncService);
+    const game = "tf2" as const;
+    const provider = "tf2_autobot" as const;
+    const locale = "en" as const;
+    const names = ["TF2 schema clock A", "TF2 schema clock B"];
+    const putStock = (count: number) => suppliers.syncSihGame({ game, client: {
+      getItems: () => Promise.resolve(names.slice(0, count).map(marketHashName => ({
+        game, marketHashName, availableQuantity: 1, priceMicrousd: 900n, imageUrl: null,
+      }))),
+    } });
+    const publish = (day: number, schemaTime: number, sourceHash: string, description: string) => {
+      const observedAt = new Date(Date.UTC(2026, 1, day));
+      return sync.syncGame({ game, observedAt, provider: { game, provider, locale,
+        fetch: ({ marketHashNames }) => Promise.resolve({
+          game, provider, locale, observedAt, sourceHash, sourceUrl: "https://schema.autobot.tf/schema",
+          sourceItemCount: marketHashNames.length, filteredOutCount: 0, collapsedDuplicateCount: 0,
+          metadata: { schemaTime }, items: marketHashNames.map(marketHashName => ({
+            game, provider, locale, marketHashName, title: marketHashName, description, categoryName: "Tool",
+            imageUrl: "https://cdn.example/key.png", tags: [], raw: {},
+          })),
+        }),
+      } });
+    };
+
+    await putStock(1);
+    await pool.query(`INSERT INTO catalog_metadata_snapshots
+      (game, provider, locale, source_url, source_hash, observed_at, item_count, filtered_count, metadata)
+      VALUES ('tf2','tf2_autobot','en','https://schema.autobot.tf/getItem/fromName','legacy','2026-01-01',1,0,'{}')`);
+    const first = await publish(1, 5000, "current", "Current description");
+    await expect(publish(2, 4000, "old-cache", "Stale description")).rejects.toThrow("CATALOG_METADATA_SYNC_STALE");
+    expect((await pool.query("SELECT source_hash FROM catalog_metadata_snapshots ORDER BY observed_at")).rows)
+      .toEqual([{ source_hash: "legacy" }, { source_hash: "current" }]);
+    expect((await pool.query("SELECT description, snapshot_id FROM catalog_metadata_items WHERE game='tf2'")).rows)
+      .toEqual([{ description: "Current description", snapshot_id: first.snapshotId }]);
+    expect((await pool.query("SELECT description,public_enabled FROM catalog_products WHERE supplier_item_id=$1", [names[0]])).rows)
+      .toEqual([{ description: "Current description", public_enabled: true }]);
+
+    await putStock(2);
+    const expanded = await publish(3, 5000, "same-schema-new-targets", "Current description");
+    expect(expanded.promotedProductCount).toBe(2);
+    expect((await pool.query("SELECT snapshot_id FROM catalog_metadata_items WHERE game='tf2'")).rows)
+      .toEqual([{ snapshot_id: expanded.snapshotId }, { snapshot_id: expanded.snapshotId }]);
+  });
+
   it("serializes stock, metadata and manual promotion while a different game publishes", async () => {
     const suppliers = app.get(CatalogSupplierSyncService);
     const sync = app.get(CatalogMetadataSyncService);
@@ -182,7 +228,7 @@ describe.skipIf(!databaseUrl)("catalog metadata sync", () => {
             },
           ],
           locale,
-          metadata: { fixture: "metadata-sync" },
+          metadata: game === "tf2" ? { schemaTime: Date.UTC(2026, 6, 31) } : {},
           observedAt: new Date("2026-07-31T13:01:00.000Z"),
           provider: providerKey,
           sourceHash: "metadata-sync-cs2",
