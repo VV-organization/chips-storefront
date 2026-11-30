@@ -88,6 +88,11 @@ export function Footer() {
           <Link href={href} key={href}><span>{String(index + 1).padStart(2, '0')}</span>{label}</Link>
         ))}
       </nav>
+      <address className="footer-company" aria-label="Реквизиты компании">
+        <strong>ТОО «Taldemar»</strong>
+        <span>БИН 261040033209 · Республика Казахстан</span>
+        <span>Казахстан, город Алматы, Наурызбайский район, Микрорайон Абай, улица Алтын Орда, дом 6/7, кв. 5, почтовый индекс 050006</span>
+      </address>
       <div className="footer-bottom">
         <Link href="/" className="footer-logo">chips/</Link><span>© 2026 · 1 ₽ = 1,7 Chips</span><a href="#main">Наверх ↑</a>
       </div>
