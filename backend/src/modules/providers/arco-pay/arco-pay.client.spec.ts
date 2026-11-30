@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadAppConfig } from "../../../config/app-config";
 import { ArcoPayClient, ArcoPayRequestRejectedError, parseArcoPayPayment } from "./arco-pay.client";
 
 const id = "019eb86c-91b2-7ce0-99f1-0a89a8b7b981";
@@ -50,6 +51,15 @@ describe("ArcoPayClient", () => {
       },
     });
     await client.createHostedCheckout(command);
+  });
+
+  it("returns the configured Paidlayer form URL for a newly created checkout", async () => {
+    const { paymentOrigin } = loadAppConfig({ ARCO_PAY_PAYMENT_ORIGIN: "https://payment.paidlayer.com" }).arcoPay;
+    const client = new ArcoPayClient({ ...options, paymentOrigin, fetch: () => response(payload()) });
+    await expect(client.createHostedCheckout(command)).resolves.toEqual({
+      providerSessionId: id,
+      checkoutUrl: `https://payment.paidlayer.com/${id}`,
+    });
   });
 
   it.each([{ Amount: 9999 }, { MerchantOrderId: "other" }, { Currency: "USD" }, { ShopId: 9999 }])("rejects a mismatched create response %j", async patch => {

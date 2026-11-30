@@ -6,10 +6,13 @@ import { describe, expect, it } from "vitest";
 import { isArcoPayConfigured, loadAppConfig } from "./app-config";
 
 describe("loadAppConfig", () => {
-  it("migrates the deployed Paidlayer origin to Clickit", () => {
-    for (const origin of [undefined, "https://payment.paidlayer.com", "https://payment.paidlayer.com/", "https://payment.clickit.team"]) {
-      expect(loadAppConfig({NODE_ENV: "test", ARCO_PAY_PAYMENT_ORIGIN: origin}).arcoPay.paymentOrigin).toBe("https://payment.clickit.team");
-    }
+  it.each([
+    [undefined, "https://payment.clickit.team"],
+    ["https://payment.paidlayer.com", "https://payment.paidlayer.com"],
+    ["https://payment.paidlayer.com/", "https://payment.paidlayer.com"],
+    ["https://payment.clickit.team", "https://payment.clickit.team"],
+  ])("resolves hosted form origin %s to %s", (origin, expected) => {
+    expect(loadAppConfig({ ARCO_PAY_PAYMENT_ORIGIN: origin }).arcoPay.paymentOrigin).toBe(expected);
   });
   it("parses runtime urls, secret-file paths, and CORS origins without exposing secret values", () => {
     expect(loadAppConfig({
