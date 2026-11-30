@@ -2,7 +2,59 @@ import { describe, expect, it } from "vitest";
 
 import { createScmmSnapshot, parseScmmPage } from "./scmm.contract";
 
+const door = {
+  appId: 252490,
+  id: 3537763518,
+  nameHash: "Military Bunker Door",
+  name: "Military Bunker Door",
+  workshopFileId: 1871289078,
+  itemShortName: "wall.frame.garagedoor",
+  itemType: "Garage Door",
+  description: "A skin for the Garage Door.",
+  tags: [{ category: "steamcat", value: "Misc" }],
+  iconUrl: "https://cdn.example/3518.png",
+};
+
+function snapshot(rows: (typeof door)[]) {
+  const pages = rows.map((row, index) => parseScmmPage(
+    { page: index + 1, pageSize: 1, total: rows.length, items: [row] },
+    { requestedStart: index, pageSize: 1 },
+  ));
+  return createScmmSnapshot(pages, new Set([door.nameHash, "Sinotype Charcoal"]), new Date(0));
+}
+
 describe("SCMM metadata contract", () => {
+  it("collapses equivalent Steam classes across pages and accounts separately for filtered rows", () => {
+    const rows = [
+      { ...door, id: 3537763524, iconUrl: "https://cdn.example/3524.png" },
+      { ...door, id: 0 },
+      { ...door, id: 123, nameHash: "Unrequested" },
+      door,
+    ];
+    const result = snapshot(rows);
+    expect(result).toMatchObject({
+      sourceItemCount: 4,
+      collapsedDuplicateCount: 1,
+      filteredOutCount: 2,
+      items: [{ marketHashName: door.nameHash, providerItemId: String(door.id), imageUrl: door.iconUrl, raw: door }],
+    });
+    expect(snapshot(rows.reverse())).toEqual(result);
+  });
+
+  it.each([
+    { workshopFileId: 0 },
+    { workshopFileId: 234 },
+    { description: "Different description" },
+    { itemShortName: "different.base" },
+  ])("rejects conflicting classes for the same market hash (%j)", (change) => {
+    expect(() => snapshot([door, { ...door, id: 3537763524, ...change }]))
+      .toThrow("CATALOG_METADATA_SCMM_AMBIGUOUS_MARKET_HASH");
+  });
+
+  it("rejects overlapping pages even if row counts match the advertised total", () => {
+    expect(() => snapshot([door, door])).toThrow("CATALOG_METADATA_SCMM_PAGINATION_INVALID");
+  });
+
   it("maps Rust metadata into publishable catalog metadata", () => {
     const page = parseScmmPage({
       page: 1,

@@ -218,7 +218,16 @@ function normalizePagination(
   return { count, start, total };
 }
 
-function toMetadataItem(item: ScmmSourceItem & { marketHashName: string; name: string }): CatalogMetadataItemInput {
+type MatchedScmmItem = ScmmSourceItem & { marketHashName: string; name: string };
+
+function sameWorkshopSkin(left: MatchedScmmItem, right: MatchedScmmItem): boolean {
+  return left.workshopFileId !== null && left.workshopFileId === right.workshopFileId &&
+    left.baseTypeKey === right.baseTypeKey && left.typeName === right.typeName &&
+    left.categoryName === right.categoryName && left.description === right.description &&
+    left.name === right.name && (left.imageUrl === null) === (right.imageUrl === null);
+}
+
+function toMetadataItem(item: MatchedScmmItem): CatalogMetadataItemInput {
   return {
     provider: "scmm",
     game: "rust",
@@ -270,10 +279,25 @@ export function createScmmSnapshot(
   const sourceItems = sortedPages.flatMap((page) => page.items);
   const sourceHash = createHash("sha256");
   for (const row of sourceItems.map(canonicalHashRow).sort()) sourceHash.update(row).update("\n");
-  const items = sourceItems
-    .filter((item): item is ScmmSourceItem & { marketHashName: string; name: string } =>
-      item.marketHashName !== null && item.name !== null && item.providerItemId !== "0" && targetMarketHashNames.has(item.marketHashName),
-    )
+  const classIds = new Set<string>();
+  const byMarketHash = new Map<string, MatchedScmmItem>();
+  let matchedCount = 0;
+  for (const item of sourceItems) {
+    if (item.providerItemId === "0") continue;
+    if (classIds.has(item.providerItemId)) invalid("CATALOG_METADATA_SCMM_PAGINATION_INVALID");
+    classIds.add(item.providerItemId);
+    if (item.marketHashName === null || item.name === null || !targetMarketHashNames.has(item.marketHashName)) continue;
+    matchedCount++;
+    const matched = { ...item, marketHashName: item.marketHashName, name: item.name };
+    const existing = byMarketHash.get(matched.marketHashName);
+    if (existing) {
+      if (!sameWorkshopSkin(existing, matched)) invalid("CATALOG_METADATA_SCMM_AMBIGUOUS_MARKET_HASH");
+      // Different Steam classes can share one workshop skin and differ only in their icon variants.
+      if (BigInt(existing.providerItemId) < BigInt(matched.providerItemId)) continue;
+    }
+    byMarketHash.set(matched.marketHashName, matched);
+  }
+  const items = [...byMarketHash.values()]
     .sort((left, right) => left.marketHashName.localeCompare(right.marketHashName))
     .map(toMetadataItem);
   return {
@@ -284,8 +308,8 @@ export function createScmmSnapshot(
     sourceHash: sourceHash.digest("hex"),
     observedAt,
     sourceItemCount: total,
-    filteredOutCount: total - items.length,
-    collapsedDuplicateCount: 0,
+    filteredOutCount: total - matchedCount,
+    collapsedDuplicateCount: matchedCount - items.length,
     metadata: {},
     items,
   };
