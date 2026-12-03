@@ -135,7 +135,7 @@ function IdentityDialog({mode,close,changed}:{mode:'steam'|'email'|'logout';clos
     return <Modal title="Личный кабинет" onClose={close}><div className="dialog-symbol"><Icon name="steam" size={32}/></div><h2>Личный кабинет</h2><p className="muted">Сохраните ссылку на обмен и настройте получение предметов в личном кабинете.</p><a className="button primary full" href={'/api/auth/steam/start?returnTo='+encodeURIComponent(returnTo)}>Войти через Steam <Icon name="arrow"/></a></Modal>;
   }
   return <Modal title="Подтвердить почту" onClose={close}><h2>Подтвердить почту</h2><p className="muted">Введите почту, указанную при пополнении Steam. После подтверждения платежи появятся в истории.</p>
-    <form onSubmit={e=>{e.preventDefault();void submit();}}>
+    <form className="ym-hide-content ym-disable-submit" onSubmit={e=>{e.preventDefault();void submit();}}>
       <label className="field-label" htmlFor="auth-email">Электронная почта</label>
       <input className="text-input" id="auth-email" type="email" autoComplete="email" disabled={!!challenge||busy} required value={email} onChange={e=>setEmail(e.target.value)}/>
       {challenge&&<><label className="field-label" htmlFor="auth-code">Код из письма</label><input id="auth-code" className="text-input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" value={code} required maxLength={6} onChange={e=>setCode(e.target.value)}/><button className="text-link" type="button" disabled={busy} onClick={()=>{setCode('');setMessage('');setChallenge('');}}>Изменить почту или запросить новый код</button></>}

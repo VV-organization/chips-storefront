@@ -45,7 +45,7 @@ function Status({id}:{id:string}){
     void load(action);
     return ()=>{controller.abort();clearTimeout(timer);};
   },[valid,id,csrf,sessionLoading,revision,router,refreshWallet]);
-  return <div className="page-container account-page"><div className="page-heading"><h1>Статус платежа</h1></div><section className="account-panel" aria-live="polite">
+  return <div className="page-container account-page"><div className="page-heading"><h1>Статус платежа</h1></div><section className="account-panel ym-hide-content" aria-live="polite">
     {!valid?<p>Не указан номер платежа.</p>:<>{payment?<><h2>{paymentLabel(payment.paymentStatus,payment.purpose,payment.fulfillmentStatus,payment.failureReason)}</h2><p>{formatMinor(payment.fiatAmountMinor)} ₽</p>{payment.steamLogin&&<p>Логин Steam: {payment.steamLogin}</p>}{payment.canPay&&payment.paymentStatus==='checkout_pending'&&payment.checkoutUrl&&<button className="button primary" disabled={busy||sessionLoading} onClick={()=>run('resume')}>Перейти к оплате</button>}</>:!message&&<p>Проверяем платёж…</p>}
     {message&&<p className="form-message">{message}</p>}<button className="text-link" disabled={busy||sessionLoading} onClick={()=>run('check')}>Обновить статус</button></>}
     <p><Link href="/cart" className="text-link">Вернуться в корзину</Link></p><Link href="/account?tab=transactions" className="text-link">История операций</Link>

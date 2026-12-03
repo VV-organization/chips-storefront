@@ -5,6 +5,7 @@ import { ShopProvider } from '@/components/shop-provider';
 import { Header, Footer } from '@/components/shell';
 import { QuickView } from '@/components/products';
 import { PageMotion } from '@/components/motion';
+import { StorefrontAnalytics } from './storefront-analytics';
 import './globals.css';
 const sans = localFont({
   src: '../../public/fonts/IBMPlexSans.ttf',
@@ -22,6 +23,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="ru" data-scroll-behavior="smooth" className={sans.variable}>
       <body>
+        {process.env.CHIPS_ANALYTICS_ENABLED === 'true' && <StorefrontAnalytics />}
         <ShopProvider catalog={await loadCuratedCatalog()}>
           <PageMotion />
           <Header />

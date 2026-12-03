@@ -15,6 +15,8 @@ const footerLinks = [
   ...mainLinks,
   { href: '/account', label: 'Кабинет' },
   { href: '/#faq', label: 'Помощь' },
+  { href: '/privacy', label: 'Политика конфиденциальности' },
+  { href: '/terms', label: 'Пользовательское соглашение' },
 ];
 
 export function Header() {

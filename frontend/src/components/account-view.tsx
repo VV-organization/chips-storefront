@@ -68,7 +68,7 @@ function Dashboard({initialTab,amount,returnToCart}:Props){
   const shop=useShop(),user=shop.user!;
   const [tab,setTab]=useState(tabs.find(t=>t[0]===initialTab)?.[0]??'overview');
   const initialAmount=typeof amount==='string'&&parseAmount(amount,10)!==null?amount:'1 000';
-  return <div className="page-container account-page"><div className="page-heading"><div><h1>Личный <span className="pink">кабинет</span></h1></div></div>
+  return <div className="page-container account-page ym-hide-content"><div className="page-heading"><div><h1>Личный <span className="pink">кабинет</span></h1></div></div>
     <div className="account-layout"><aside className="account-sidebar"><div className="profile-avatar">C<span>↗</span></div><h2>Профиль Steam</h2><p className="fine-print">Steam ID<br/><span className="steam-id">{user.steam.steamId64??'Не подключён'}</span></p><p className="account-connection-note">Ссылка на обмен и настройки получения предметов.</p>
     <nav aria-label="Разделы кабинета">{tabs.map(([id,name,icon])=><button key={id} aria-current={tab===id?'page':undefined} className={tab===id?'active':''} onClick={()=>setTab(id)}><Icon name={icon} size={18}/>{name}<Icon name="arrow" size={16}/></button>)}<Link href="/cart"><Icon name="cart" size={18}/>Корзина<span>{shop.cart.length}</span></Link><button onClick={shop.logout}><Icon name="logout" size={18}/>Выйти</button></nav></aside>
     <div className="account-main"><div className="account-section-label"><span><RevealText text={tabs.find(t=>t[0]===tab)![3]}/></span><span>НАСТРОЙКИ АККАУНТА</span></div><div className={'account-tab-content account-tab-'+tab} key={tab}>

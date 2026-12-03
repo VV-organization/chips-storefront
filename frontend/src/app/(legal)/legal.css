@@ -1,0 +1,50 @@
+.legal-document {
+  max-width: 76ch;
+  margin: 0 auto;
+  padding: clamp(40px, 6vw, 80px) var(--page) clamp(60px, 8vw, 110px);
+  box-sizing: content-box;
+  color: var(--muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.legal-document h1,
+.legal-document h2,
+.legal-document strong {
+  color: var(--text);
+}
+
+.legal-document h1 {
+  font-size: clamp(26px, 4vw, 48px);
+  line-height: 1.1;
+}
+
+.legal-document time {
+  display: block;
+  margin: 1rem 0 2rem;
+  color: var(--subtle);
+}
+
+.legal-document h2 {
+  margin: 2.5rem 0 1rem;
+  font-size: clamp(19px, 2.2vw, 26px);
+  line-height: 1.25;
+}
+
+.legal-document p,
+.legal-document ol {
+  margin: 0.75rem 0;
+}
+
+.legal-document ol {
+  padding-left: 1.75rem;
+}
+
+.legal-document li + li {
+  margin-top: 0.4rem;
+}
+
+.legal-document a {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
