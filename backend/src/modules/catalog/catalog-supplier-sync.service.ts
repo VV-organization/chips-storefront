@@ -1,4 +1,3 @@
-import { finishDelistingCheck, prepareDelistingCheck } from "./catalog-delisting.repository";
 import { lockCatalogGame, readCatalogFreshness, type CatalogTransaction } from "./catalog-publication.repository";
 import { normalizeSkin } from "./catalog-normalization";
 import { Inject, Injectable } from "@nestjs/common";
@@ -12,7 +11,6 @@ import type { CatalogMetadataItem } from "./catalog-metadata.types";
 import { createSihCatalogProjection } from "./catalog-product-projection";
 
 export type SihCatalogClient = {
-  getMinimumItem?(command: { game: SihCatalogGame; marketHashName: string }): Promise<SihSupplierItem | null>;
   getItems(command: { game: SihCatalogGame }): Promise<SihSupplierItem[]>;
 };
 
@@ -58,24 +56,17 @@ export class CatalogSupplierSyncService {
     if (!isCatalogGame(command.game)) throw new Error("CATALOG_GAME_UNSUPPORTED");
     const observedAt = assertObservedAt(command.observedAt ?? new Date());
     const items = await command.client.getItems({ game: command.game });
-    if (items.length === 0 || items.some(item => !item.marketHashName.trim() || item.priceMicrousd <= 0n || !Number.isSafeInteger(item.availableQuantity) || item.availableQuantity < 0)) throw new Error("CATALOG_SYNC_INVALID_SNAPSHOT");
+    if (items.some(item => !item.marketHashName.trim() || item.priceMicrousd <= 0n || !Number.isSafeInteger(item.availableQuantity) || item.availableQuantity < 0)) throw new Error("CATALOG_SYNC_INVALID_SNAPSHOT");
     if (items.some((item) => item.game !== command.game)) throw new Error("CATALOG_SYNC_GAME_MISMATCH");
 
-    const received = [...new Set(items.map(item => item.marketHashName))];
-    const check = await this.database.transaction(async tx => {
+    return this.database.transaction(async tx => {
       await lockCatalogGame(tx, command.game);
-      return prepareDelistingCheck(tx, command.game, observedAt, received);
-    });
-    for (const marketHashName of check.batch) {
-      if (!command.client.getMinimumItem) throw new Error("CATALOG_SYNC_INCOMPLETE");
-      const detail = await command.client.getMinimumItem({ game: command.game, marketHashName });
-      if (detail !== null && (detail.game !== command.game || detail.marketHashName !== marketHashName || detail.availableQuantity !== 0)) {
-        throw new Error("CATALOG_SYNC_INCOMPLETE");
-      }
-    }
-    const result = await this.database.transaction(async (tx): Promise<CatalogSupplierSyncResult | null> => {
-      await lockCatalogGame(tx, command.game);
-      if (!await finishDelistingCheck(tx, command.game, observedAt, check)) return null;
+      const newer = await tx.query(
+        `SELECT 1 FROM catalog_sync_runs
+         WHERE source='sih' AND game=$1 AND status='promoted' AND observed_at >= $2 LIMIT 1`,
+        [command.game, observedAt],
+      );
+      if (newer.rowCount) throw new Error("CATALOG_SYNC_STALE");
       const run = await tx.query<{ id: string }>(
         `
           INSERT INTO catalog_sync_runs (
@@ -84,12 +75,12 @@ export class CatalogSupplierSyncService {
             status,
             observed_at,
             finished_at,
-            row_count, metadata
+            row_count
           )
-          VALUES ('sih', $1, 'promoted', $2, clock_timestamp(), $3, $4::jsonb)
+          VALUES ('sih', $1, 'promoted', $2, clock_timestamp(), $3)
           RETURNING id
         `,
-        [command.game, observedAt, items.length, JSON.stringify({ previousRunId: check.generation, distinctListingCount: received.length, confirmedDelistings: check.missing })],
+        [command.game, observedAt, items.length],
       );
       const runId = run.rows[0]?.id;
       if (runId === undefined) throw new Error("CATALOG_SYNC_RUN_NOT_STORED");
@@ -153,8 +144,6 @@ export class CatalogSupplierSyncService {
         status: "promoted",
       };
     });
-    if (!result) throw new Error("CATALOG_SYNC_INCOMPLETE");
-    return result;
   }
 
   getPublicationFreshness(game: CatalogGame) {

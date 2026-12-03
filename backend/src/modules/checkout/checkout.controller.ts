@@ -1,5 +1,5 @@
 import {BadRequestException,Body,Controller,Headers,HttpCode,Inject,Post,UseGuards} from '@nestjs/common';
-import {ApiBody,ApiCreatedResponse,ApiHeader,ApiOkResponse,ApiTags} from '@nestjs/swagger';
+import {ApiBody,ApiConflictResponse,ApiCreatedResponse,ApiHeader,ApiOkResponse,ApiTags} from '@nestjs/swagger';
 import {productSchema} from '../catalog/catalog.controller';
 import {SteamCustomerGuard} from '../sessions/steam-customer.guard';
 import {CsrfGuard} from '../sessions/csrf.guard';
@@ -12,6 +12,7 @@ function bodyRecord(value:unknown,keys:string[]):Record<string,unknown>{
  return value as Record<string,unknown>;
 }
 export const orderSchema={type:'object',required:['id','userId','status','totalCoinMinor','recipientSnapshots','lines'],properties:{id:{type:'string',format:'uuid'},userId:{type:'string'},status:{type:'string',enum:['held']},totalCoinMinor:{type:'integer',minimum:1},recipientSnapshots:{type:'array',items:{type:'object'}},lines:{type:'array',items:{type:'object'}}}};
+const checkoutQuoteSchema={type:'object',required:['id','expiresAt','cartVersion','items','totalCoinMinor','totalRubMinor','recipient'],properties:{id:{type:'string'},expiresAt:{type:'string'},cartVersion:{type:'integer'},items:{type:'array',items:productSchema},totalCoinMinor:{type:'integer'},totalRubMinor:{type:'integer'},recipient:{type:'object',required:['steamId64','partner'],properties:{steamId64:{type:'string'},partner:{type:'string'}}}}};
 @ApiTags('Checkout')
 @UseGuards(CustomerSessionGuard,SteamCustomerGuard,CsrfGuard)
 @Controller('checkout')
@@ -20,7 +21,7 @@ export class CheckoutController {
  @Post('quotes')
  @HttpCode(200)
  @ApiBody({schema:{type:'object',additionalProperties:false,required:['cartVersion'],properties:{cartVersion:{type:'integer',minimum:0}}}})
- @ApiOkResponse({schema:{type:'object',required:['id','expiresAt','cartVersion','items','totalCoinMinor','totalRubMinor','recipient'],properties:{id:{type:'string'},expiresAt:{type:'string'},cartVersion:{type:'integer'},items:{type:'array',items:productSchema},totalCoinMinor:{type:'integer'},totalRubMinor:{type:'integer'},recipient:{type:'object',required:['steamId64','partner'],properties:{steamId64:{type:'string'},partner:{type:'string'}}}}}})
+ @ApiOkResponse({schema:checkoutQuoteSchema})
  quote(@CurrentCustomerContext()customer:CurrentCustomer,@Body()body:unknown){
   const data=bodyRecord(body,['cartVersion']);if(typeof data.cartVersion!=='number')throw new BadRequestException('INVALID_CART_VERSION');
   return this.checkout.createCheckoutQuote({userId:customer.userId,cartVersion:data.cartVersion});
@@ -29,6 +30,9 @@ export class CheckoutController {
  @ApiHeader({name:'idempotency-key',required:true})
  @ApiBody({schema:{type:'object',additionalProperties:false,required:['quoteId','cartVersion'],properties:{quoteId:{type:'string'},cartVersion:{type:'integer',minimum:0}}}})
  @ApiCreatedResponse({schema:orderSchema})
+ @ApiConflictResponse({description:'A changed price requires confirmation of the returned quote. A sold-out item is identified by its title.',schema:{
+  type:'object',properties:{code:{type:'string'},message:{type:'string'},quote:checkoutQuoteSchema,productTitle:{type:'string'}},
+ }})
  create(@CurrentCustomerContext()customer:CurrentCustomer,@Headers('idempotency-key')key:string,@Body()body:unknown){
   const data=bodyRecord(body,['quoteId','cartVersion']);if(typeof data.quoteId!=='string'||typeof data.cartVersion!=='number')throw new BadRequestException('INVALID_CHECKOUT');
   return this.checkout.checkoutFromServerCart({userId:customer.userId,quoteId:data.quoteId,cartVersion:data.cartVersion,idempotencyKey:key});

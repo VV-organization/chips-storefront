@@ -466,7 +466,7 @@ ${previewSelection}
           catalog_products.description,
           catalog_products.price_coin_minor,
           ${effectivePriceCoinMinorSql}::text AS effective_price_coin_minor,
-          CASE WHEN catalog_products.public_enabled AND catalog_products.category_id IS NOT NULL AND supplier_listings.active AND supplier_listings.available_quantity > 0 AND supplier_listings.price_microusd > 0 AND supplier_listings.last_seen_at > clock_timestamp() - interval '15 minutes' THEN 'available' ELSE 'unavailable' END AS availability,
+          CASE WHEN catalog_products.public_enabled AND catalog_products.category_id IS NOT NULL AND supplier_listings.active AND supplier_listings.available_quantity > 0 AND supplier_listings.price_microusd > 0 THEN 'available' ELSE 'unavailable' END AS availability,
           catalog_products.category_id, catalog_products.condition_code, catalog_products.weapon, catalog_products.stattrak, catalog_products.supplier_item_id, active_pricing_settings.id AS pricing_setting_id,
           catalog_products.fulfillment_mode,
           catalog_products.created_at,
@@ -528,7 +528,7 @@ ${supplierOfferJoin}
       "catalog_products.kind = 'skins'",
       "lower(catalog_products.game) IN ('cs2','rust','tf2')",
     ];
-    if (command.availableOnly) where.push("supplier_listings.active AND supplier_listings.available_quantity > 0 AND supplier_listings.price_microusd > 0 AND supplier_listings.last_seen_at > clock_timestamp() - interval '15 minutes'");
+    if (command.availableOnly) where.push("supplier_listings.active AND supplier_listings.available_quantity > 0 AND supplier_listings.price_microusd > 0");
     if (command.categoryId !== undefined) { params.push(command.categoryId); where.push(`COALESCE(catalog_products.category_id, 'other') = $${params.length}`); }
     if (command.stattrak !== undefined) {
       if (!["true","false","1","0"].includes(command.stattrak)) throw new BadRequestException("Invalid StatTrak filter");

@@ -37,6 +37,7 @@ it('quotes and delivers a mixed three-game cart with immutable game identities a
  const snapshots=await f.pool.query<{payload_snapshot:{game:string};provider_operation_id:string}>('SELECT payload_snapshot,provider_operation_id FROM fulfillment_commands WHERE order_id=$1',[order.id]);
  expect(snapshots.rows.map(r=>r.payload_snapshot.game).sort()).toEqual(['cs2','rust','tf2']);expect(new Set(snapshots.rows.map(r=>r.provider_operation_id)).size).toBe(3);
  for(let i=0;i<3;i++)expect((await worker.submitNext(true)).status).toBe('submitted');
+ expect(f.provider.getMinimumItem.mock.calls).toHaveLength(3);
  const calls=f.provider.createSkinOrder.mock.calls.map(([value])=>value as unknown as {game:string;customId:string});
  expect(calls.map(v=>v.game).sort()).toEqual(['cs2','rust','tf2']);
  await f.pool.query('UPDATE fulfillment_commands SET available_at=now()');

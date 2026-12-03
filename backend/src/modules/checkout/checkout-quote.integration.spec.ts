@@ -69,10 +69,36 @@ describe.skipIf(!databaseUrl)('quoted skin checkout',()=>{
   const q=await quote();await pool.query("UPDATE supplier_listings SET price_microusd=2000000 WHERE market_hash_name='checkout-knife'");await expect(buy(q.id)).rejects.toMatchObject({status:409});await pool.query("UPDATE supplier_listings SET price_microusd=1000000");
   await app.get(UsersService).saveSteamTradeCredential(userId,{partner:'123',token:'wrongOwner'});await expect(quote()).rejects.toMatchObject({status:400});expect(await counts()).toEqual({orders:0,holds:0});
  });
+ it('checks only the selected skin on purchase and requires consent to the new price', async()=>{
+  provider.getMinimumItem.mockClear();
+  const first=await quote();
+  expect(provider.getMinimumItem).not.toHaveBeenCalled();
+  const changed={marketHashName:'checkout-knife',game:'cs2',availableQuantity:1,priceMicrousd:2_000_000n,imageUrl:null};
+  provider.getMinimumItem.mockResolvedValueOnce(changed);
+  const conflict=await buy(first.id).catch((error:unknown)=>(error as {getResponse():unknown}).getResponse());
+  expect(conflict).toMatchObject({code:'CHECKOUT_PRICE_CHANGED',quote:{items:[{slug:'checkout-knife'}]}});
+  const updated=(conflict as {quote:{id:string;totalCoinMinor:number}}).quote;
+  expect(updated.totalCoinMinor).toBeGreaterThan(first.totalCoinMinor);
+  expect(await counts()).toEqual({orders:0,holds:0});
+  provider.getMinimumItem.mockResolvedValueOnce(changed);
+  const order=await buy(updated.id,'confirm-new-price');
+  expect(order.totalCoinMinor).toBe(updated.totalCoinMinor);
+  expect(await buy(updated.id,'confirm-new-price')).toEqual(order);
+  expect(provider.getMinimumItem.mock.calls).toEqual([
+   [{game:'cs2',marketHashName:'checkout-knife'}],[{game:'cs2',marketHashName:'checkout-knife'}],
+  ]);
+ });
+ it('rejects a selected skin that sold out after the quote without holding funds',async()=>{
+  const q=await quote();
+  provider.getMinimumItem.mockResolvedValueOnce({marketHashName:'checkout-knife',game:'cs2',availableQuantity:0,priceMicrousd:1000000n,imageUrl:null});
+  await expect(buy(q.id)).rejects.toThrow('PRODUCT_UNAVAILABLE');
+  expect(await counts()).toEqual({orders:0,holds:0});
+  expect((await cart.getCart(userId)).items).toHaveLength(1);
+ });
  it('never holds cart or wallet locks during supplier preflight',async()=>{
   provider.getMinimumItem.mockImplementationOnce(async({marketHashName})=>{
    const locks=await pool.query<{cart:boolean;wallet:boolean}>('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) AS cart,pg_try_advisory_xact_lock(hashtext($2)) AS wallet',[`cart:${userId}`,`wallet:${userId}`]);expect(locks.rows[0]).toEqual({cart:true,wallet:true});return {marketHashName,game:'cs2',availableQuantity:5,priceMicrousd:1000000n,imageUrl:null};
-  });await quote();
+  });const q=await quote();await buy(q.id);
  });
  it('preserves a catalog price above INT4 through quote, debit hold and settlement',async()=>{
   const amount = 3_782_378_348;

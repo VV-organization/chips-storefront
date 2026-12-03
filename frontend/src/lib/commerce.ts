@@ -19,7 +19,12 @@ export type Payment = {
 };
 
 export class CommerceError extends Error {
-  constructor(readonly status: number, readonly code: string) { super(code); }
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly updatedQuote?: CheckoutQuote,
+    readonly productTitle?: string,
+  ) { super(code); }
 }
 
 type Options = {method?: 'GET'|'POST'|'PUT'|'DELETE'; csrf?: string; key?: string; signal?: AbortSignal};
@@ -34,7 +39,7 @@ export async function request<T>(path: string, body?: unknown, options: Options 
   });
   if (!response.ok) {
     const problem = await response.json().catch(()=>null);
-    throw new CommerceError(response.status, problem?.code ?? problem?.message ?? 'REQUEST_FAILED');
+    throw new CommerceError(response.status, problem?.code ?? problem?.message ?? 'REQUEST_FAILED', problem?.quote, problem?.productTitle);
   }
   return response.status === 204 ? undefined as T : await response.json() as T;
 }
@@ -68,6 +73,11 @@ export function errorText(error: unknown, fallback: string) {
   if (error instanceof CommerceError) {
     if(error.status===429) return 'Слишком много запросов. Попробуйте чуть позже.';
     if(error.status===401) return 'Сессия завершилась. Войдите снова.';
+    if(error.code==='PRODUCT_UNAVAILABLE') return error.productTitle
+      ? `Предмет «${error.productTitle}» больше недоступен. Удалите его из корзины.`
+      : 'Предмет больше недоступен. Проверьте корзину.';
+    if(error.code==='CHECKOUT_REQUOTE_REQUIRED') return 'Цена в корзине изменилась. Проверьте новый итог перед покупкой.';
+    if(error.code==='CART_UNAVAILABLE') return 'Проверьте корзину. Один из предметов больше недоступен.';
     if(error.status===409) return 'Условия изменились. Проверьте данные и повторите действие.';
   }
   return fallback;

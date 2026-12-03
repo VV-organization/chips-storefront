@@ -1,7 +1,7 @@
 import type { INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { Pool } from "pg";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppModule } from "../../app.module";
 import type { SihSupplierItem } from "../providers/sih/sih.types";
@@ -53,7 +53,7 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
     );
   });
 
-  it("keeps the last good stock until an omitted in-stock listing is independently confirmed unavailable", async () => {
+  it("updates received listings and deactivates omitted listings in the same run", async () => {
     const sync = app.get(CatalogSupplierSyncService);
     const firstItems: SihSupplierItem[] = [
       {
@@ -100,26 +100,7 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
 
     client.getItems = () => Promise.resolve(secondItems);
     const next = { client, game: "cs2" as const, observedAt: new Date("2026-07-27T12:01:00.000Z") };
-    await expect(sync.syncSihGame(next)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    await expect(sync.syncSihGame({ ...next, client: { ...client,
-      getMinimumItem: () => Promise.resolve(firstItems[1] ?? null),
-    } })).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    await expect(sync.syncSihGame({ ...next, client: { ...client,
-      getMinimumItem: () => Promise.reject(new Error("retryable")),
-    } })).rejects.toThrow("retryable");
-    const afterPartial = await pool.query("SELECT available_quantity, last_seen_at FROM supplier_listings ORDER BY market_hash_name");
-    expect(afterPartial.rows).toEqual([
-      { available_quantity: 4, last_seen_at: new Date("2026-07-27T12:00:00Z") },
-      { available_quantity: 1, last_seen_at: new Date("2026-07-27T12:00:00Z") },
-    ]);
-    const lookedUp: string[] = [];
-    await sync.syncSihGame({ ...next, client: { ...client,
-      getMinimumItem: ({ game, marketHashName }) => {
-        lookedUp.push(game + "/" + marketHashName);
-        return Promise.resolve(null);
-      },
-    } });
-    expect(lookedUp).toEqual(["cs2/Desert Eagle | Printstream (Minimal Wear)"]);
+    await sync.syncSihGame(next);
 
     const runs = await pool.query<{ status: string; row_count: number }>(
       "SELECT status, row_count FROM catalog_sync_runs WHERE source = 'sih' AND game = 'cs2' ORDER BY started_at ASC",
@@ -239,98 +220,34 @@ describe.skipIf(!databaseUrl)("catalog supplier sync persistence", () => {
     expect(rows.rows).toEqual([{ game: "cs2", available_quantity: 4 }, { game: "rust", available_quantity: 1 }]);
   });
 
-  it("rejects large omissions before any individual supplier lookups", async () => {
+  it("publishes changing bulk feeds immediately without point lookups", async () => {
     const sync = app.get(CatalogSupplierSyncService);
-    const item = { availableQuantity: 1, game: "cs2" as const, imageUrl: null, marketHashName: "Shared Market Item", priceMicrousd: 10n };
-    const rows = Array.from({ length: 100 }, (_, i) => ({ ...item, marketHashName: `Fixture ${i}` }));
-    await sync.syncSihGame({ game: "cs2", client: { getItems: () => Promise.resolve(rows) } });
-    let calls = 0;
-    await expect(sync.syncSihGame({ game: "cs2", client: {
-      getItems: () => Promise.resolve([item]), getMinimumItem: () => { calls++; return Promise.resolve(null); },
-    } })).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    expect(calls).toBe(0);
-    const result = await pool.query<{ count: number }>("SELECT count(*)::int AS count FROM supplier_listings WHERE active");
-    expect(result.rows[0]?.count).toBe(100);
-  });
-
-  it("resumes nine independently verified delistings across retries and a worker restart", async () => {
-    const stock = Array.from({ length: 100 }, (_, i) => ({
-      game: "cs2" as const, marketHashName: `Reconcile ${i}`, availableQuantity: 1, imageUrl: null, priceMicrousd: 10n,
+    const stock: SihSupplierItem[] = Array.from({ length: 60 }, (_, i) => ({
+      game: "cs2", marketHashName: `Fixture ${i}`, availableQuantity: 2, priceMicrousd: 10n, imageUrl: null,
     }));
-    let feed = stock;
-    const lookups: string[] = [];
-    const client = {
-      getItems: () => Promise.resolve(feed),
-      getMinimumItem: ({ marketHashName }: { marketHashName: string }) => {
-        lookups.push(marketHashName);
-        return Promise.resolve(null);
-      },
-    };
-    const sync = () => app.get(CatalogSupplierSyncService).syncSihGame({ game: "cs2", client });
-    const first = await sync();
-    feed = stock.slice(0, 91);
-    await expect(sync()).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    expect(lookups).toHaveLength(0);
-    await expect(sync()).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    expect(lookups).toHaveLength(8);
-    const before = await pool.query<{ active: number }>("SELECT count(*)::int AS active FROM supplier_listings WHERE active");
-    expect(before.rows[0]?.active).toBe(100);
-    expect((await app.get(CatalogSupplierSyncService).getPublicationFreshness("cs2")).supplierObservedAt).toBe(first.observedAt);
-    await app.close();
-    app = await createApp();
-    feed = feed.map(item => ({ ...item, priceMicrousd: 12n }));
-    const final = await sync();
-    expect(final.rowCount).toBe(91);
-    expect(lookups).toEqual(stock.slice(91).map(item => item.marketHashName));
-    const after = await pool.query<{ active: number; unavailable: number }>(
-      "SELECT count(*) FILTER (WHERE active AND price_microusd=12)::int AS active, count(*) FILTER (WHERE NOT active)::int AS unavailable FROM supplier_listings",
-    );
-    expect(after.rows[0]).toEqual({ active: 91, unavailable: 9 });
-  });
-
-  it("discards in-flight confirmations when a different set of the same size disappears", async () => {
-    const sync = app.get(CatalogSupplierSyncService);
-    const rows = Array.from({ length: 12 }, (_, index) => ({
-      game: "cs2" as const, marketHashName: `Shifting ${index}`, availableQuantity: 1, imageUrl: null, priceMicrousd: 10n,
-    }));
-    const original = rows.slice(0, 3);
-    const changed = rows.slice(1, 4);
-    const run = (day: number, feed: typeof rows, lookup: () => Promise<null>) =>
-      sync.syncSihGame({
-        game: "cs2", observedAt: new Date(Date.UTC(2026, 1, day)),
-        client: { getItems: () => Promise.resolve(feed), getMinimumItem: lookup },
-      });
-    const absent = () => Promise.resolve(null);
-    const initial = await run(1, rows, absent);
-    await expect(run(2, original, absent)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    let release!: () => void;
-    let started!: () => void;
-    const waiting = new Promise<void>(resolve => { started = resolve; });
-    const gate = new Promise<void>(resolve => { release = resolve; });
-    const slow = run(3, original, async () => { started(); await gate; return null; });
-    await waiting;
-    let calls = 0;
-    const verify = () => { calls++; return Promise.resolve(null); };
-    await expect(run(4, changed, verify)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    expect(calls).toBe(0);
-    release();
-    await expect(slow).rejects.toThrow("CATALOG_SYNC_STALE");
-    await expect(run(5, changed, verify)).rejects.toThrow("CATALOG_SYNC_INCOMPLETE");
-    expect(calls).toBe(8);
-    expect((await sync.getPublicationFreshness("cs2")).supplierObservedAt).toBe(initial.observedAt);
-    expect((await run(6, changed, verify)).rowCount).toBe(3);
-    expect(calls).toBe(9);
+    const getMinimumItem = vi.fn(() => { throw new Error("Unexpected point lookup"); });
+    let day = 0;
+    for (const feed of [stock, stock.slice(25), stock.slice(8, 24), [], stock.slice(50)]) {
+      const client = { getItems: vi.fn(() => Promise.resolve(feed)), getMinimumItem };
+      await sync.syncSihGame({ game: "cs2", observedAt: new Date(Date.UTC(2026, 1, ++day)), client });
+      expect(client.getItems).toHaveBeenCalledTimes(1);
+      const active = await pool.query<{market_hash_name: string}>(
+        "SELECT market_hash_name FROM supplier_listings WHERE game='cs2' AND active",
+      );
+      expect(active.rows.map(row => row.market_hash_name).sort()).toEqual(feed.map(item => item.marketHashName).sort());
+    }
+    expect(getMinimumItem).not.toHaveBeenCalled();
   });
 
   it("rejects unsupported games before contacting SIH", async () => {
     const sync = app.get(CatalogSupplierSyncService);
     await expect(sync.syncSihGame({game: "dota2" as never, client: {getItems: () => Promise.reject(new Error("unexpected supplier call"))}})).rejects.toThrow("CATALOG_GAME_UNSUPPORTED");
   });
-  it("rejects an empty or malformed snapshot before replacing the last good catalog", async()=>{
+  it("rejects a malformed snapshot before replacing the last good catalog", async()=>{
     const sync=app.get(CatalogSupplierSyncService);
     const item:SihSupplierItem={availableQuantity:1,game:"cs2",imageUrl:null,marketHashName:"AK-47 | Redline (Field-Tested)",priceMicrousd:1000000n};
     await sync.syncSihGame({game:"cs2",client:{getItems:()=>Promise.resolve([item])}});
-    await expect(sync.syncSihGame({game:"cs2",client:{getItems:()=>Promise.resolve([])}})).rejects.toThrow();
+    await expect(sync.syncSihGame({game:"cs2",client:{getItems:()=>Promise.reject(new Error("network error"))}})).rejects.toThrow("network error");
     await expect(sync.syncSihGame({game:"cs2",client:{getItems:()=>Promise.resolve([{...item,priceMicrousd:-1n}])}})).rejects.toThrow();
     const result=await pool.query<{active:boolean}>("SELECT active FROM supplier_listings WHERE market_hash_name=$1",[item.marketHashName]);
     expect(result.rows[0]?.active).toBe(true);

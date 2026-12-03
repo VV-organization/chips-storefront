@@ -9,14 +9,14 @@ import {loadAppConfig} from '../../config/app-config';
 import {DatabaseService} from '../../common/database/database.service';
 import {UsersService} from '../users/users.service';
 import {WalletService} from '../wallet/wallet.service';
-import {SihClient} from '../providers/sih/sih.client';
+import {SihClient,SihProviderError} from '../providers/sih/sih.client';
 import type {SihSkinOrder} from '../providers/sih/sih.types';
 import {FulfillmentOperationService} from './fulfillment-operation.service';
 const databaseUrl=process.env.CHIPS_TEST_DATABASE_URL;
 describe.skipIf(!databaseUrl)('recoverable fulfillment operations',()=>{
  let app:INestApplication,pool:Pool,engine:FulfillmentOperationService,wallet:WalletService;
  const userId='fulfillment-owner',steamId='76561198000000610';
- const provider={getMinimumItem:vi.fn(),createSkinOrder:vi.fn(),getSkinOrder:vi.fn(),paySteamRefill:vi.fn(),checkSteamAccount:vi.fn()};
+ const provider={createSkinOrder:vi.fn(),getSkinOrder:vi.fn(),paySteamRefill:vi.fn(),checkSteamAccount:vi.fn()};
  const orderResult=(customId:string,name:string,status:SihSkinOrder['status']='finished'):SihSkinOrder=>({customId,marketHashName:name,status,steamId64:steamId,amountMicrousd:1000000n,expectedAmountMicrousd:1000000n,offerId:null,projection:'order',providerOrderId:`provider-${customId}`,protection:null});
  beforeAll(async()=>{
   process.env.DATABASE_URL=databaseUrl;pool=new Pool({connectionString:databaseUrl});
@@ -27,7 +27,6 @@ describe.skipIf(!databaseUrl)('recoverable fulfillment operations',()=>{
  beforeEach(async()=>{
   vi.resetAllMocks();await app.get(UsersService).saveSteamTradeCredential(userId,{partner:String(BigInt(steamId)-76561197960265728n),token:'originalTradeToken'});await pool.query('TRUNCATE orders,order_lines,fulfillment_commands,fulfillment_provider_attempts,wallet_holds,wallet_ledger_entries,wallet_transactions,notification_outbox');
   await wallet.creditUser({userId,amountCoinMinor:100000,idempotencyKey:'credit',reason:'test'});
-  provider.getMinimumItem.mockImplementation(({marketHashName}:{marketHashName:string})=>Promise.resolve({marketHashName,game:'cs2',availableQuantity:1,priceMicrousd:1000000n,imageUrl:null}));
   provider.createSkinOrder.mockImplementation(({customId,marketHashName}:{customId:string;marketHashName:string})=>Promise.resolve(orderResult(customId,marketHashName)));
  });
  async function seed(kind='skins'){
@@ -66,9 +65,16 @@ describe.skipIf(!databaseUrl)('recoverable fulfillment operations',()=>{
   expect((await pool.query<{status:string}>('SELECT status FROM orders WHERE id=$1',[orderId])).rows[0]?.status).toBe(status);
   await engine.complete(a,{kind:'finished'});await engine.settleTerminalHolds(10);expect((await wallet.getBalance(userId)).postedCoinMinor).toBe(100000-capture);
  });
- it('fails missing stock explicitly and never creates at a higher supplier cost',async()=>{
-  await seed();provider.getMinimumItem.mockResolvedValueOnce(null).mockResolvedValueOnce({availableQuantity:1,priceMicrousd:2000000n});
-  await engine.submitNext(false);await engine.submitNext(false);expect(provider.createSkinOrder).not.toHaveBeenCalled();expect((await wallet.getBalance(userId)).heldCoinMinor).toBe(0);
+ it('submits each agreed supplier price and releases holds on definitive rejection',async()=>{
+  await seed();
+  provider.createSkinOrder.mockRejectedValue(new SihProviderError('permanent','SIH_REQUEST_REJECTED'));
+  expect((await engine.submitNext(false)).status).toBe('failed');
+  expect((await engine.submitNext(false)).status).toBe('failed');
+  expect(provider.createSkinOrder).toHaveBeenCalledTimes(2);
+  for(const [command] of provider.createSkinOrder.mock.calls){
+   expect(command).toMatchObject({amountMicrousd:1000000n});
+  }
+  expect((await wallet.getBalance(userId)).heldCoinMinor).toBe(0);
  });
  it('holds pending protection and keeps unknown or failed protection in review',async()=>{
   await seed();provider.createSkinOrder.mockImplementation(({customId,marketHashName}:{customId:string;marketHashName:string})=>Promise.resolve({...orderResult(customId,marketHashName),protection:{status:'processing',error:null,rollbackAmountMicrousd:null,rollbackAt:null}}));

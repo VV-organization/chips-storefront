@@ -12,8 +12,8 @@ type Client=Pick<DatabaseService,'query'>;
 type Payload={schemaVersion?:number;game?:string;marketHashName?:string;supplierCostCapMicrousd?:string;recipientSnapshot?:{steamId64?:string};recipientCredential?:EncryptedSteamTradeCredential;steamCheckTransactionId?:string;amountRub?:number;steamLogin?:string};
 export type FulfillmentLease={id:string;orderId:string;lineId:string;userId:string;type:string;providerOperationId:string;leaseToken:string;payload:Payload;requestHash:string;attemptId:string;createdAt:string};
 export type OperationBatch={checked:number;reconciled:number;errors:number;commands:OperationResult[]};
-export type OperationResult={status:'none'|'submitted'|'completed'|'failed'|'manual_review'|'retry'|'stale';commandId?:string};
-type Outcome={kind:'finished'|'failed'|'submitted'|'manual_review'|'retry';errorCode?:string;response?:unknown};
+export type OperationResult={status:'none'|'submitted'|'completed'|'failed'|'manual_review'|'stale';commandId?:string};
+type Outcome={kind:'finished'|'failed'|'submitted'|'manual_review';errorCode?:string;response?:unknown};
 function json(value:unknown){return JSON.stringify(value,(_key,value:unknown)=>typeof value==='bigint'?value.toString():value);}
 function hash(value:unknown){return createHash('sha256').update(json(value)).digest('hex');}
 @Injectable()
@@ -51,10 +51,6 @@ export class FulfillmentOperationService {
   const cap=BigInt(p.supplierCostCapMicrousd);
   if(cap<=0n)return await this.complete(lease,{kind:'manual_review',errorCode:'INVALID_COST_CAP'});
   let credential;try{credential=decryptCredential(p.recipientCredential);}catch{return await this.complete(lease,{kind:'manual_review',errorCode:'RECIPIENT_SNAPSHOT_UNREADABLE'});}
-  try{
-   const current=await this.sih.getMinimumItem({game,marketHashName:p.marketHashName});
-   if(!current||current.game!==game||current.availableQuantity<1||current.marketHashName!==p.marketHashName||current.priceMicrousd<=0n||current.priceMicrousd>cap)return await this.complete(lease,{kind:'failed',errorCode:'SUPPLIER_STOCK_OR_COST_CHANGED'});
-  }catch{return await this.complete(lease,{kind:'retry',errorCode:'SUPPLIER_PREFLIGHT_UNAVAILABLE'});}
   if(!await this.markDispatched(lease))return {status:'stale',commandId:lease.id};
   try{
    const result=await this.sih.createSkinOrder({customId:lease.providerOperationId,amountMicrousd:cap,game,marketHashName:p.marketHashName,steamId64:p.recipientSnapshot.steamId64,tradeToken:credential.token,test:skinTestMode});
@@ -87,7 +83,7 @@ export class FulfillmentOperationService {
    await client.query('SELECT id FROM order_lines WHERE id=$1 FOR UPDATE',[lease.lineId]);
    const fenced=await client.query<{id:string}>(`SELECT id FROM fulfillment_commands WHERE id=$1 AND lease_token=$2 AND lease_expires_at>clock_timestamp() FOR UPDATE`,[lease.id,lease.leaseToken]);
    if(!fenced.rows[0])return {status:'stale',commandId:lease.id};
-   const state=outcome.kind==='finished'?'completed':outcome.kind==='retry'?'pending':outcome.kind;
+   const state=outcome.kind==='finished'?'completed':outcome.kind;
    const terminal=['finished','failed','manual_review'].includes(outcome.kind);
    await client.query(`UPDATE fulfillment_commands SET status=$3,last_error_code=$4,lease_token=NULL,lease_owner=NULL,lease_expires_at=NULL,locked_at=NULL,finished_at=CASE WHEN $5 THEN clock_timestamp() ELSE NULL END,available_at=clock_timestamp()+interval '30 seconds',updated_at=clock_timestamp() WHERE id=$1 AND lease_token=$2`,[lease.id,lease.leaseToken,state,outcome.errorCode??null,terminal]);
    await client.query(`UPDATE fulfillment_provider_attempts SET status=$2,response_snapshot=$3::jsonb,error_code=$4,finished_at=clock_timestamp() WHERE id=$1`,[lease.attemptId,state,json(outcome.response??{}),outcome.errorCode??null]);

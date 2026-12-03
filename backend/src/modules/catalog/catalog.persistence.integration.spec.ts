@@ -129,7 +129,7 @@ describe.skipIf(!databaseUrl)("catalog PostgreSQL persistence", () => {
 
   it("serves item-only previews with live prices and preserves supplier condition facets", async () => {
     await insertDeagleListing();
-    await pool.query("UPDATE supplier_listings SET last_seen_at=now() WHERE market_hash_name=$1",[deagleMarketHashName]);
+    await pool.query("UPDATE supplier_listings SET last_seen_at=now()-interval '7 days' WHERE market_hash_name=$1",[deagleMarketHashName]);
     await app.get(CatalogSupplierSyncService).promoteActiveSihListings("cs2");
     const preview=await request(app.getHttpServer() as Parameters<typeof request>[0])
       .get("/catalog/preview").query({game:"cs2",categoryId:"pistol",status:"available",limit:3}).expect(200);
@@ -612,12 +612,11 @@ describe.skipIf(!databaseUrl)("catalog PostgreSQL persistence", () => {
     await insertDeagleListing();
     await app.get(CatalogSupplierSyncService).promoteActiveSihListings("cs2");
     const server=app.getHttpServer() as Parameters<typeof request>[0];
-    const stale=await request(server).get(`/catalog/${deagleProjectedSlug}`).expect(200);
-    expect((stale.body as {availability:string}).availability).toBe("unavailable");
-    await pool.query("UPDATE supplier_listings SET last_seen_at=now() WHERE market_hash_name=$1",[deagleMarketHashName]);
-    const fresh=await request(server).get(`/catalog/${deagleProjectedSlug}`).expect(200);
-    expect((fresh.body as {availability:string}).availability).toBe("available");
-    expect((fresh.body as {priceRevision:string}).priceRevision).not.toBe((stale.body as {priceRevision:string}).priceRevision);
+    await pool.query("UPDATE supplier_listings SET last_seen_at=now()-interval '7 days' WHERE market_hash_name=$1",[deagleMarketHashName]);
+    const old=await request(server).get(`/catalog/${deagleProjectedSlug}`).expect(200);
+    expect(old.body).toMatchObject({availability:"available"});
+    const available=await request(server).get('/catalog').query({game:'cs2',q:'Printstream',status:'available'}).expect(200);
+    expect((available.body as CatalogListDto).items.map(p=>p.slug)).toContain(deagleProjectedSlug);
     await pool.query("UPDATE catalog_products SET public_enabled=false WHERE slug=$1",[deagleProjectedSlug]);
     const gone=await request(server).post('/catalog/lookup').send({slugs:[deagleProjectedSlug]}).expect(200);
     expect((gone.body as {items:Array<{availability:string}>}).items[0]?.availability).toBe("unavailable");

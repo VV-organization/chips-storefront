@@ -17,7 +17,8 @@ import {WalletService,WalletInsufficientFundsError} from '../wallet/wallet.servi
 import {CheckoutInsufficientBalanceError,CheckoutSteamTradeUrlRequiredError,type CheckoutOrderDto,type CheckoutRecipientSnapshot} from './checkout.service';
 
 type Recipient={steamId64:string;revision:string;credential:EncryptedSteamTradeCredential};
-type QuoteLine={product:CatalogProductDto;cartRevision:string;supplierCostCapMicrousd:string;pricingSettingId:string};
+type QuoteLine={product:CatalogProductDto;cartRevision:string;pricingSettingId:string};
+type SupplierLine=QuoteLine & {supplierCostCapMicrousd:string};
 type Snapshot={cartVersion:number;recipient:Recipient;lines:QuoteLine[];totalCoinMinor:number};
 export type CheckoutQuoteDto={id:string;expiresAt:string;cartVersion:number;items:CatalogProductDto[];totalCoinMinor:number;totalRubMinor:number;recipient:{steamId64:string;partner:string}};
 export type QuotedCheckoutCommand={userId:string;quoteId:string;cartVersion:number;idempotencyKey:string};
@@ -48,36 +49,71 @@ export class QuotedCheckoutService {
   const cart=await this.cart.getCart(command.userId);this.assertCart(cart,command.cartVersion);
   const recipient=await this.recipient(this.database,command.userId);
   await this.assertCurrentPricing(this.database,cart.items.map(i=>i.product.pricingSettingId));
-  const lines:QuoteLine[]=[];
+  const lines=cart.items.map(({product})=>({product,cartRevision:product.priceRevision,pricingSettingId:product.pricingSettingId}));
+  return this.issueQuote(this.database,command.userId,cart.version,recipient,lines);
+ }
+
+ private async checkSelectedItems(quotedLines:QuoteLine[]):Promise<SupplierLine[]>{
+  const lines:SupplierLine[]=[];
   // Bounded supplier reads happen before opening any checkout transaction.
-  for(let start=0;start<cart.items.length;start+=5){
-   const batch=await Promise.all(cart.items.slice(start,start+5).map(async item=>{
-    const product=item.product;
+  for(let start=0;start<quotedLines.length;start+=5){
+   const batch=await Promise.all(quotedLines.slice(start,start+5).map(async line=>{
+    const product=line.product;
     const game=parseCatalogGame(product.game);if(!game)throw new ConflictException('PRODUCT_GAME_UNSUPPORTED');
     const available=await this.sih.getMinimumItem({game,marketHashName:product.marketHashName});
-    if(!available||available.game!==game||available.availableQuantity<1||available.marketHashName!==product.marketHashName||available.priceMicrousd<=0n)throw new ConflictException('PRODUCT_UNAVAILABLE');
+    if(!available||available.game!==game||available.availableQuantity<1||available.marketHashName!==product.marketHashName||available.priceMicrousd<=0n)throw new ConflictException({code:'PRODUCT_UNAVAILABLE',message:'PRODUCT_UNAVAILABLE',productTitle:product.title});
     const price=await this.pricing.quoteSupplierPrice({scope:'sih-skins',supplierAmountMicrounit:available.priceMicrousd});
     if(price.pricingSettingId!==product.pricingSettingId)throw new ConflictException('PRICING_CHANGED');
-    return {product:{...product,price:{currency:price.currency,amountMinor:price.amountMinor,scale:price.scale,display:price.display}},cartRevision:product.priceRevision,supplierCostCapMicrousd:available.priceMicrousd.toString(),pricingSettingId:price.pricingSettingId};
+    return {product:{...product,price:{currency:price.currency,amountMinor:price.amountMinor,scale:price.scale,display:price.display}},cartRevision:line.cartRevision,supplierCostCapMicrousd:available.priceMicrousd.toString(),pricingSettingId:price.pricingSettingId};
    }));lines.push(...batch);
   }
+  return lines;
+ }
+
+ private async issueQuote(client:CartClient,userId:string,cartVersion:number,recipient:Recipient,lines:QuoteLine[]):Promise<CheckoutQuoteDto>{
   let totalCoinMinor: number;
   try { totalCoinMinor=sumChipsMinor(lines.map(l=>l.product.price.amountMinor)); }
   catch { throw new BadRequestException('CART_TOTAL_OUT_OF_RANGE'); }
   if(totalCoinMinor<=0)throw new BadRequestException('CART_TOTAL_OUT_OF_RANGE');
-  const issued=await this.quotes.issue<Snapshot>('checkout',{cartVersion:cart.version,recipient,lines,totalCoinMinor},command.userId);
-  return {id:issued.id,expiresAt:issued.expiresAt,cartVersion:cart.version,items:lines.map(l=>l.product),totalCoinMinor,totalRubMinor:chipsToRubReferenceMinor(totalCoinMinor),recipient:{steamId64:recipient.steamId64,partner:recipient.credential.partner}};
+  const issued=await this.quotes.issue<Snapshot>('checkout',{cartVersion,recipient,lines,totalCoinMinor},userId,client);
+  return {id:issued.id,expiresAt:issued.expiresAt,cartVersion,items:lines.map(l=>l.product),totalCoinMinor,totalRubMinor:chipsToRubReferenceMinor(totalCoinMinor),recipient:{steamId64:recipient.steamId64,partner:recipient.credential.partner}};
+ }
+
+ private async completedOrder(client:CartClient,userId:string,key:string,hash:string){
+  const result=await client.query<{request_hash:string;response_snapshot:CheckoutOrderDto|null}>(
+   'SELECT request_hash,response_snapshot FROM orders WHERE user_id=$1 AND idempotency_key=$2',[userId,key]);
+  const prior=result.rows[0];
+  if(!prior)return null;
+  if(prior.request_hash!==hash||!prior.response_snapshot)throw new ConflictException('IDEMPOTENCY_KEY_REUSED');
+  return prior.response_snapshot;
  }
 
  async checkoutFromServerCart(command:QuotedCheckoutCommand):Promise<CheckoutOrderDto>{
   let key:string|undefined;try{key=normalizeIdempotencyKey(command.idempotencyKey);}catch{throw new BadRequestException('INVALID_IDEMPOTENCY_KEY');}
   if(!key||!Number.isSafeInteger(command.cartVersion))throw new BadRequestException('INVALID_CHECKOUT');
   const hash=digest([command.quoteId,command.cartVersion]);
-  return this.database.transaction(async client=>{
+  const prepared=await this.database.transaction(async client=>{
+   const cart=await this.cart.lockCart(client,command.userId);
+   const order=await this.completedOrder(client,command.userId,key,hash);
+   if(order)return {order};
+   const quote=await this.quotes.lock<Snapshot>(client,command.quoteId,'checkout',command.userId);
+   if(quote.cartVersion!==command.cartVersion||cart.version!==quote.cartVersion)throw new ConflictException('CART_VERSION_CHANGED');
+   return {quote};
+  });
+  if(prepared.order)return prepared.order;
+  // SIH calls run outside database locks. A concurrent replay can still find the committed receipt.
+  let checked:SupplierLine[];
+  try { checked=await this.checkSelectedItems(prepared.quote.lines); }
+  catch(error){
+   const prior=await this.completedOrder(this.database,command.userId,key,hash);
+   if(prior)return prior;
+   throw error;
+  }
+  const result=await this.database.transaction(async client=>{
    const locked=await this.cart.lockCart(client,command.userId);
    await this.wallet.lockUserBalance(client,command.userId);
-   const prior=await client.query<{request_hash:string;response_snapshot:CheckoutOrderDto|null}>('SELECT request_hash,response_snapshot FROM orders WHERE user_id=$1 AND idempotency_key=$2',[command.userId,key]);
-   if(prior.rows[0]){if(prior.rows[0].request_hash!==hash||!prior.rows[0].response_snapshot)throw new ConflictException('IDEMPOTENCY_KEY_REUSED');return prior.rows[0].response_snapshot;}
+   const prior=await this.completedOrder(client,command.userId,key,hash);
+   if(prior)return prior;
    const quote=await this.quotes.lock<Snapshot>(client,command.quoteId,'checkout',command.userId);
    if(quote.cartVersion!==command.cartVersion||locked.version!==quote.cartVersion)throw new ConflictException('CART_VERSION_CHANGED');
    const recipient=await this.recipient(client,command.userId,true);
@@ -88,12 +124,16 @@ export class QuotedCheckoutService {
    await client.query("SELECT s.game,s.market_hash_name FROM supplier_listings s JOIN jsonb_to_recordset($1::jsonb) AS q(game text,name text) ON s.game=q.game AND s.market_hash_name=q.name WHERE s.supplier='sih' ORDER BY s.game,s.market_hash_name FOR SHARE OF s",[JSON.stringify(quote.lines.map(l=>({game:l.product.game,name:l.product.marketHashName})))]);
    const cart=await this.cart.readCart(client,locked);this.assertCart(cart,quote.cartVersion);
    if(cart.items.length!==quote.lines.length||quote.lines.some(l=>!cart.items.some(i=>i.productSlug===l.product.slug&&i.product.priceRevision===l.cartRevision)))throw new ConflictException('CHECKOUT_REQUOTE_REQUIRED');
+   if(checked.some((line,index)=>line.product.price.amountMinor!==quote.lines[index]?.product.price.amountMinor)){
+    const updatedQuote=await this.issueQuote(client,command.userId,cart.version,recipient,checked);
+    return {updatedQuote};
+   }
    const orderId=randomUUID();
    const publicRecipient:CheckoutRecipientSnapshot={kind:'steam-trade',steamId64:recipient.steamId64,steamTradePartnerAccountId:recipient.credential.partner};
    await client.query(`INSERT INTO orders(id,user_id,idempotency_key,request_hash,status,total_coin_minor,recipient_snapshots,checkout_quote_id) VALUES ($1,$2,$3,$4,'held',$5,$6::jsonb,$7)`,[orderId,command.userId,key,hash,quote.totalCoinMinor,JSON.stringify([publicRecipient]),command.quoteId]);
    try{await this.wallet.createHold(client,{userId:command.userId,orderId,amountCoinMinor:quote.totalCoinMinor,reason:'checkout'});}catch(error){if(error instanceof WalletInsufficientFundsError)throw new CheckoutInsufficientBalanceError(quote.totalCoinMinor,error.balance.availableCoinMinor);throw error;}
    const response:CheckoutOrderDto={id:orderId,userId:command.userId,status:'held',totalCoinMinor:quote.totalCoinMinor,recipientSnapshots:[publicRecipient],lines:[]};
-   for(const [index,line] of quote.lines.entries()){
+   for(const [index,line] of checked.entries()){
     const id=randomUUID(),operationId=randomUUID();
     const game=parseCatalogGame(line.product.game);if(!game)throw new ConflictException('PRODUCT_GAME_UNSUPPORTED');
     const snapshot={schemaVersion:1,game,marketHashName:line.product.marketHashName,supplierCostCapMicrousd:line.supplierCostCapMicrousd,pricingSettingId:line.pricingSettingId,recipientCredential:recipient.credential,recipientRevision:recipient.revision,providerOperationId:operationId};
@@ -108,6 +148,8 @@ export class QuotedCheckoutService {
    await client.query('UPDATE orders SET response_snapshot=$2::jsonb WHERE id=$1',[orderId,JSON.stringify(response)]);
    return response;
   });
+  if('updatedQuote' in result)throw new ConflictException({code:'CHECKOUT_PRICE_CHANGED',message:'CHECKOUT_PRICE_CHANGED',quote:result.updatedQuote});
+  return result;
  }
  private async outbox(client:CartClient,order:CheckoutOrderDto){
   await client.query(`INSERT INTO notification_outbox(channel,event_type,entity_id,idempotency_key,payload) VALUES ('slack','order.slack-alert',$1,$2,$3::jsonb)`,[order.id,`order-slack-alert/${order.id}`,JSON.stringify({amount:`${order.totalCoinMinor/100} Chips (held)`,itemSummary:order.lines.map(l=>l.title).join(', '),orderNumber:order.id,recipientSummary:order.recipientSnapshots.map(r=>r.kind==='steam-trade'?r.steamId64:'').join(', ')})]);

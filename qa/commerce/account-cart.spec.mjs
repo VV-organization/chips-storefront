@@ -107,6 +107,48 @@ test('balance-only purchase survives double click, lost receipt and reload; orde
   }
 });
 
+test('a checkout price change shows the new amount until the buyer confirms', async ({context,page,fixture})=>{
+  const product=products[0];
+  fixture.trade=true;
+  fixture.slugs=[product.slug];
+  fixture.available=10000;
+  await seedCustomer(context);
+  await page.goto('/cart');
+  const buy=page.getByRole('button',{name:'Купить предметы'});
+  await page.route('**/api/checkout/cart',async route=>{
+    const current=fixture.quotes.get(route.request().postDataJSON().quoteId);
+    const quote={...current,id:fixture.id(),items:[{...product,price:{...product.price,amountMinor:3400}}],totalCoinMinor:3400,totalRubMinor:2000};
+    fixture.quotes.set(quote.id,quote);
+    await route.fulfill({status:409,json:{code:'CHECKOUT_PRICE_CHANGED',message:'CHECKOUT_PRICE_CHANGED',quote}});
+  },{times:1});
+  await buy.click();
+  await expect(page.locator('.order-summary').getByRole('status')).toContainText('Цена изменилась');
+  await expect(page.locator('.order-total strong')).toHaveText('34 Chips');
+  await expect(page.locator('.cart-item .price-main')).toHaveText('34 Chips');
+  expect(fixture.held).toBe(0);
+  expect(fixture.orders).toHaveLength(0);
+  await buy.click();
+  await expect(page).toHaveURL(/tab=orders/);
+  expect(fixture.orders).toHaveLength(1);
+  expect(fixture.held).toBe(3400);
+});
+
+test('a sold-out checkout item is named in the cart before funds are reserved', async ({context,page,fixture})=>{
+  const product=products[1];
+  fixture.trade=true;
+  fixture.slugs=[product.slug];
+  fixture.available=10000;
+  await seedCustomer(context);
+  await page.goto('/cart');
+  await page.route('**/api/checkout/cart',route=>route.fulfill({
+    status:409,json:{code:'PRODUCT_UNAVAILABLE',message:'PRODUCT_UNAVAILABLE',productTitle:product.title},
+  }));
+  await page.getByRole('button',{name:'Купить предметы'}).click();
+  await expect(page.locator('.order-summary').getByRole('status')).toContainText(`Предмет «${product.title}» больше недоступен`);
+  expect(fixture.held).toBe(0);
+  expect(fixture.orders).toHaveLength(0);
+});
+
 test('concurrent removal invalidates the first tab’s quote and leaves its wallet untouched', async ({context,page,fixture}) => {
   fixture.available = 10200;
   fixture.trade = true;

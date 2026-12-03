@@ -5,7 +5,7 @@ import {ProductImage} from './product-image';
 import {gameName,hasWear,productHref} from '@/lib/games';
 import Link from 'next/link';
 import {sumPrices,chipsToRub,formatMinor,inputAmount} from '@/lib/money';
-import {commitInstruction,errorText,pendingInstruction,request,type CheckoutQuote} from '@/lib/commerce';
+import {CommerceError,commitInstruction,errorText,pendingInstruction,request,type CheckoutQuote} from '@/lib/commerce';
 import {useShop} from './shop-provider';
 import {ProductPrice} from './price';
 import {Icon} from './icon';
@@ -48,7 +48,16 @@ function CustomerCart(){
       }
       await commitInstruction(owner,'checkout','/checkout/cart',body,shop.csrf);
       refreshWallet();refreshCart();router.push('/account?tab=orders');
-    }catch(error){setMessage(errorText(error,'Не удалось получить результат покупки. Повторите проверку.'));setReview(null);refreshWallet();refreshCart();}
+    }catch(error){
+      if(error instanceof CommerceError && error.code==='CHECKOUT_PRICE_CHANGED' && error.updatedQuote){
+        setReview(error.updatedQuote);
+        setMessage('Цена изменилась. Проверьте новый итог перед покупкой.');
+      }else{
+        setReview(null);
+        setMessage(errorText(error,'Не удалось получить результат покупки. Повторите проверку.'));
+      }
+      refreshWallet();refreshCart();
+    }
     finally{lock.current=false;setBusy(false);}
   }
   const waiting=shop.sessionLoading||(shop.cartLoading&&!shop.cart.length);
