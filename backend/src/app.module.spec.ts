@@ -45,8 +45,10 @@ describe("AppModule", () => {
   });
 
   it("does not mount excluded customer or admin APIs", async () => {
-    for (const path of ["/digital-goods/me", "/admin/integration/catalog/products", "/admin/integration/health/apple-gift-cards"])
+    for (const path of ["/digital-goods/me", "/admin/integration/health/apple-gift-cards"])
       await request(httpServer).get(path).expect(404);
+    await request(httpServer).get("/admin/integration/catalog/products").expect(401);
+    await request(httpServer).post("/admin/integration/catalog/products").send({}).expect(404);
     await request(httpServer).patch("/admin/integration/store-orders/orders/1/processing").send({isProcessed:true}).expect(404);
   });
 });

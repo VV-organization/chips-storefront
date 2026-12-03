@@ -1,3 +1,4 @@
+import { loadIntegrationSettings, type IntegrationSettings } from "./integration-config";
 import { optionalString, optionalStringFromFile } from "./secret-file";
 import { parseCatalogPublicGames, type CatalogGame } from "../modules/catalog/catalog-game";
 
@@ -6,6 +7,7 @@ export type ArcoPayEnvironment = "sandbox" | "live";
 export type ArcoPayProviderMode = "disabled" | "fake" | "real";
 
 export type AppConfig = {
+  integration?: IntegrationSettings;
   commerce?: { guestSteamRefillEnabled?: boolean; checkoutEnabled: boolean; paymentsEnabled: boolean; fulfillmentEnabled: boolean };
   nodeEnv: AppNodeEnv;
   port: number;
@@ -213,6 +215,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv): AppConfig {
     throw new Error("ARCO_PAY_PAYMENT_METHODS must contain sbp or card");
   }
   return {
+    integration: loadIntegrationSettings(env),
     commerce: {
       guestSteamRefillEnabled: parseBoolean("GUEST_STEAM_REFILL_ENABLED", env.GUEST_STEAM_REFILL_ENABLED, false),
       checkoutEnabled: parseBoolean("CHIPS_CHECKOUT_ENABLED", env.CHIPS_CHECKOUT_ENABLED, false),

@@ -367,7 +367,14 @@ export class CatalogService {
     return { items: products.map(productDto) };
   }
 
+  /** Page through the published storefront using a stable key, independent of price or popularity changes. */
+  async listPublishedById(afterId: string | null, limit: number): Promise<CatalogProductDto[]> {
+    const rows = await this.loadProducts({ publicationAfterId: afterId, limit });
+    return rows.map(productDto);
+  }
+
   private async loadProducts(command: {
+    publicationAfterId?: string | null;
     previewSelection?:boolean;
     categoryId?: string; stattrak?: string; weapon?: string; availableOnly?: boolean;
     after?: {price:number;id:string};
@@ -392,6 +399,10 @@ export class CatalogService {
       params.push(command.maxPriceCoinMinor);
       where.push(`${effectivePriceCoinMinorSql} <= $${params.length}`);
     }
+    if (command.publicationAfterId != null) {
+      params.push(command.publicationAfterId);
+      where.push(`catalog_products.id > $${params.length}`);
+    }
     if (command.after) {
       params.push(command.after.price, command.after.id);
       where.push(`(${effectivePriceCoinMinorSql},catalog_products.id) > ($${params.length-1}::bigint,$${params.length}::text)`);
@@ -403,6 +414,7 @@ export class CatalogService {
     params.push(offset);
     const offsetParam = params.length;
     const orderBy = (() => {
+      if (command.publicationAfterId !== undefined) return "catalog_products.id ASC";
       if (command.sort === "price_asc") {
         return `${effectivePriceCoinMinorSql} ASC, catalog_products.id ASC`;
       }

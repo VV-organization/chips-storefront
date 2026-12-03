@@ -1,3 +1,4 @@
+import { admitMonitoringAttempt, isMonitoringOwner, recordMonitoringProviderStatus } from "./monitoring-top-up";
 import {QuotesService} from "../quotes/quotes.service";
 import {WALLET_TERMS_VERSION,STEAM_TERMS_VERSION,type PaymentTerms,type PaymentPurpose,type PaymentQuoteBinding} from "./payment-quote.types";
 import { topUpFiatMinor } from "../../common/money/chips";
@@ -240,7 +241,7 @@ function steamRefillPaymentTerms(amountRub: number): { amountRubMinor: number; f
   };
 }
 
-function topUpReturnUrls(publicOrigin: string,sessionId:string): { cancelUrl: string; failUrl: string; successUrl: string } {
+export function topUpReturnUrls(publicOrigin: string,sessionId:string): { cancelUrl: string; failUrl: string; successUrl: string } {
   const base = new URL("payments/return", publicOrigin.endsWith("/") ? publicOrigin : `${publicOrigin}/`);
   base.searchParams.set("session",sessionId);
   const success = new URL(base);
@@ -833,6 +834,8 @@ export class PaymentsService {
         return {session:toDto(existing),ownsCreation:false};
       }
 
+      const monitoring = isMonitoringOwner(command.userId);
+      if (monitoring) await admitMonitoringAttempt(client, command.userId);
       const bound = await this.requirePaymentQuote(client, command, "wallet_topup");
       const fiatAmountMinor = fiatMinorForCoinMinor(command.coinAmountMinor);
       const inserted = await client.query<{ id: string }>(
@@ -864,6 +867,7 @@ export class PaymentsService {
           COIN_RATE_COIN_MINOR,
           JSON.stringify({
             ...(bound?{...bound,quoteId:command.quoteBinding?.quoteId}:{}),
+            ...(monitoring ? {vvAdminRunId: command.idempotencyKey} : {}),
             arcoPayConfigured: true,
             providerShopId: this.config.arcoPay.shopId,
             requestedPaymentMethods: this.config.arcoPay.paymentMethods ?? ["sbp"],
@@ -917,7 +921,7 @@ export class PaymentsService {
     let checkout: Awaited<ReturnType<ArcoPayClient["createHostedCheckout"]>>;
     try {
       checkout = await this.arcoPay.createHostedCheckout({
-        ...(await this.buyerDetails(command.userId)),
+        ...(isMonitoringOwner(command.userId) ? {} : await this.buyerDetails(command.userId)),
         amountMinor: initial.fiatAmountMinor,
         cancelUrl: urls.cancelUrl,
         description: "Пополнение баланса Chips",
@@ -1682,6 +1686,10 @@ export class PaymentsService {
     topUpPayment: TopUpPaymentWebhookRow,
     providerStatus: string,
   ): Promise<"credited" | "failed" | "ignored" | "manual_review"> {
+    if (isMonitoringOwner(topUpPayment.user_id)) {
+      return recordMonitoringProviderStatus(client, topUpPayment.id, providerStatus,
+        isCapturedProviderStatus(providerStatus) || isManualReviewProviderStatus(providerStatus), isFailedProviderStatus(providerStatus));
+    }
     if (isCapturedProviderStatus(providerStatus)) {
       if (topUpPayment.status !== "paid") {
         await this.wallet.creditUserWithClient(client, {

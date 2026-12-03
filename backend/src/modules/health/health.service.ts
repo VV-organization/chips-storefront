@@ -29,7 +29,7 @@ export class HealthService {
     return { status: postgres === "ok" && redis === "ok" ? "ok" : "degraded", service: "chips-api", dependencies: { postgres, redis } };
   }
 
-  private async checkPostgres(): Promise<"ok" | "not_configured" | "unavailable"> {
+  async checkPostgres(): Promise<"ok" | "not_configured" | "unavailable"> {
     if (!this.config.databaseUrl) return "not_configured";
     const pool = new Pool({ connectionString: this.config.databaseUrl, connectionTimeoutMillis: 1500, query_timeout: 1500, max: 1 });
     try { await pool.query("SELECT 1"); return "ok"; }
@@ -37,7 +37,7 @@ export class HealthService {
     finally { await pool.end(); }
   }
 
-  private async checkRedis(): Promise<"ok" | "not_configured" | "unavailable"> {
+  async checkRedis(): Promise<"ok" | "not_configured" | "unavailable"> {
     if (!this.config.redisUrl) return "not_configured";
     const redis = new Redis(this.config.redisUrl, { lazyConnect: true, connectTimeout: 1500, commandTimeout: 1500, maxRetriesPerRequest: 0, retryStrategy: () => null });
     redis.on("error", () => undefined);

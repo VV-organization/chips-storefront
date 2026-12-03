@@ -47,6 +47,7 @@ describe("loadAppConfig", () => {
       CATALOG_PUBLIC_GAMES: "cs2",
       CORS_ORIGINS: "https://chips.example, https://admin.chips.example",
     })).toEqual({
+      integration: { publicOrigin: "https://chipsloot.com", adminOrigin: "https://chipsloot.com/api" },
       commerce: { checkoutEnabled: false, paymentsEnabled: false, fulfillmentEnabled: false, guestSteamRefillEnabled: false },
       nodeEnv: "test",
       port: 4100,

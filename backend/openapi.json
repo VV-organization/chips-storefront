@@ -6095,6 +6095,192 @@
           "EmailAuth"
         ]
       }
+    },
+    "/.well-known/vv-admin/manifest.json": {
+      "get": {
+        "operationId": "IntegrationController_manifest",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VV Admin Integration"
+        ]
+      }
+    },
+    "/admin/integration/health/{name}": {
+      "get": {
+        "operationId": "IntegrationController_dependency",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VV Admin Integration"
+        ]
+      }
+    },
+    "/admin/integration/health/catalog/{game}": {
+      "get": {
+        "operationId": "IntegrationController_catalogHealth",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VV Admin Integration"
+        ]
+      }
+    },
+    "/admin/integration/scenarios/{scenario}/run": {
+      "post": {
+        "operationId": "IntegrationController_run",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VV Admin Integration"
+        ]
+      }
+    },
+    "/admin/integration/scenarios/{scenario}/cleanup": {
+      "post": {
+        "operationId": "IntegrationController_cleanup",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "VV Admin Integration"
+        ]
+      }
+    },
+    "/admin/integration/catalog/products": {
+      "get": {
+        "operationId": "InvoiceCatalogController_products",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published CS2, Rust and TF2 products.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A current VV Admin catalog signature is required."
+          }
+        },
+        "tags": [
+          "VV Admin invoice catalog"
+        ]
+      }
+    },
+    "/admin/integration/catalog/offers": {
+      "get": {
+        "operationId": "InvoiceCatalogController_offers",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "cursor",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current supplier availability and storefront RUB prices.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "nextCursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A current VV Admin catalog signature is required."
+          }
+        },
+        "tags": [
+          "VV Admin invoice catalog"
+        ]
+      }
     }
   },
   "info": {

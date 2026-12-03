@@ -1,3 +1,5 @@
+import { IntegrationModule } from "./modules/integration/integration.module";
+import { VvInvoiceCatalogModule } from "./modules/vv-invoice-catalog/vv-invoice-catalog.module";
 import { FavoritesModule } from "./modules/favorites/favorites.module";
 import { StorefrontModule } from "./modules/storefront/storefront.module";
 import { APP_GUARD } from "@nestjs/core";
@@ -24,7 +26,7 @@ import { WalletModule } from "./modules/wallet/wallet.module";
 
 @Module({
   providers: [{ provide: APP_GUARD, useClass: CommerceEnabledGuard }],
-  imports: [FavoritesModule, StorefrontModule, AppConfigModule, DatabaseModule, QueueModule, HealthModule, AuditModule, AuthModule, CatalogModule, WalletModule, CartModule, CheckoutModule, FulfillmentModule, InventoryModule, OrdersModule, PaymentsModule, NotificationsModule, EmailAuthModule],
+  imports: [FavoritesModule, StorefrontModule, AppConfigModule, DatabaseModule, QueueModule, HealthModule, AuditModule, AuthModule, CatalogModule, WalletModule, CartModule, CheckoutModule, FulfillmentModule, InventoryModule, OrdersModule, PaymentsModule, NotificationsModule, EmailAuthModule, IntegrationModule, VvInvoiceCatalogModule],
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
