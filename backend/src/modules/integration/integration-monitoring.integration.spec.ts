@@ -356,6 +356,40 @@ describe("VV Admin monitoring over the Chips HTTP API", () => {
     },
   );
 
+  it("allows another check only after reconciliation confirms the prior provider invoice expired", async () => {
+    const runId = randomUUID();
+    const response = responseBody<Handoff>(
+      await call("card", "run", runId).expect(200),
+    );
+    const { topUpId } = response.browserPayment;
+    await call("card", "cleanup", runId, topUpId).expect(200);
+    const previous = await pool.query<{ provider_session_id: string }>(
+      "SELECT provider_session_id FROM top_up_payments WHERE id=$1",
+      [topUpId],
+    );
+    const providerId = previous.rows[0]?.provider_session_id;
+    expect(providerId).toBeTruthy();
+    getPayment.mockResolvedValueOnce({
+      id: providerId,
+      externalId: topUpId,
+      amount: 29412,
+      currency: "RUB",
+      shopId: "23",
+      status: "expired",
+      metadata: {},
+    });
+    expect(
+      await app
+        .get(PaymentsService)
+        .reconcilePendingTopUps({ paymentId: topUpId }),
+    ).toMatchObject({ checked: 1, failed: 1, credited: 0 });
+    const next = responseBody<Handoff>(
+      await call("card", "run", randomUUID()).expect(200),
+    );
+    expect(next.error).toBe("BROWSER_PAYMENT_REQUIRED");
+    expect(next.browserPayment.topUpId).not.toBe(topUpId);
+  });
+
   it("admits a single concurrent provider attempt and blocks an ambiguous result", async () => {
     let dispatch!: () => void;
     let release!: () => void;
