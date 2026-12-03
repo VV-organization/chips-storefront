@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { Product } from '@/lib/types';
 import { productHref } from '@/lib/games';
-import { paletteView, type DiscoveryColor } from '@/lib/discovery';
+import { curatedColors, paletteView, type DiscoveryColor } from '@/lib/discovery';
 import { useShop } from './shop-provider';
 import { ProductPrice } from './price';
 import { CartAction } from './products';
@@ -15,12 +15,16 @@ const palettes = [
   { id: 'orange' as const, label: 'Тёплый', color: '#b77b50' },
 ];
 export function Spectrum({ products }: { products: Product[] }) {
-  const [{ color, selectedId }, setSelection] = useState<{ color: DiscoveryColor; selectedId: string }>({
+  const [{ color: selectedColor, selectedId }, setSelection] = useState<{ color: DiscoveryColor; selectedId: string }>({
     color: 'mono',
     selectedId: '',
   });
-  const shop = useShop(),
-    { pool, index, current } = paletteView(products, color, selectedId);
+  const shop = useShop();
+  const ids = new Set(products.map((p) => p.id));
+  const choices = palettes.filter(({ id }) => curatedColors[id].some((item) => ids.has(item)));
+  const color = choices.find((p) => p.id === selectedColor)?.id ?? choices[0]?.id;
+  if (!color) return null;
+  const { pool, index, current } = paletteView(products, color, selectedId);
   if (!current) return null;
   const added = Boolean(current.slug) && shop.cart.some((product) => product.slug === current.slug);
   return (
@@ -28,7 +32,7 @@ export function Spectrum({ products }: { products: Product[] }) {
       <div className="spectrum-top">
         <h2 id="spectrum-title">Цвет решает</h2>
         <div className="palette-choices" role="group" aria-label="Цветовая подборка">
-          {palettes.map((p) => (
+          {choices.map((p) => (
             <button
               aria-pressed={color === p.id}
               key={p.id}

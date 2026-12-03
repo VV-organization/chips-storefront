@@ -1,5 +1,6 @@
 import snapshot from '../data/catalog.json' with { type: 'json' };
 import hashes from '../data/curated-hashes.json' with { type: 'json' };
+import { hasLiveOffer } from './loadout.ts';
 import type { Catalog, Product } from './types.ts';
 
 const marketHashes: Record<string, string> = hashes;
@@ -27,6 +28,27 @@ export function curatedCatalog(offers: Product[]): Catalog {
 }
 export function getCatalog(): Catalog {
   return { ...curatedCatalog([]), mode: 'unavailable' };
+}
+
+const coverSlots = [
+  { category: 'rifle', id: 'swap-ba19f94fd9cd' }, // AK-47 | Asiimov
+  { category: 'pistol', id: 'swap-0a7a560b8522' }, // P250 | Undertow
+  { category: 'knife', id: 'swap-35d1bd8ccb42' }, // M9 Bayonet | Tiger Tooth
+];
+
+export function homeSelection(catalog: Product[]) {
+  const products = catalog.filter((p) => hasLiveOffer(p) && p.priceRevision);
+  const preferred = coverSlots.map(({ category, id }) =>
+    products.find((p) => p.id === id) ?? products.find((p) => p.categoryId === category),
+  );
+  const used = new Set(preferred.map((p) => p?.slug));
+  const covers = preferred.flatMap((item) => {
+    const cover = item ?? products.find((p) => !used.has(p.slug));
+    if (!cover) return [];
+    used.add(cover.slug);
+    return [cover];
+  });
+  return { products, covers };
 }
 export const featuredIds = [
   'swap-0282387e3432',

@@ -47,6 +47,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      ARCO_PAY_PAYMENT_METHODS: &chips_payment_methods 'card,sbp'
       NODE_ENV: production
       PORT: '5202'
       DATABASE_URL: postgresql://chips:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/chips
@@ -156,6 +157,7 @@ services:
     restart: unless-stopped
     env_file: .env
     environment:
+      ARCO_PAY_PAYMENT_METHODS: *chips_payment_methods
       NODE_ENV: production
       PORT: '5202'
       DATABASE_URL: postgresql://chips:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/chips

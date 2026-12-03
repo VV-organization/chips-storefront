@@ -14,6 +14,25 @@ const products = rawProducts.map((p) => ({
 }));
 const left = blindPairs.map((p) => p[0]),
   right = blindPairs.map((p) => p[1]);
+test('a sold-out Bowie finish is replaced throughout all five rounds and in the revealed profile', () => {
+  const live = products.filter((p) => p.id !== blindPairs[3][0]);
+  const pairs = blind.availableBlindPairs(live);
+  assert.equal(pairs.length, 5);
+  assert.equal(new Set(pairs.flat()).size, 10);
+  assert.equal(pairs[3][1], blindPairs[3][1]);
+  const bowie = live.find((p) => p.id === pairs[3][0])!;
+  assert.equal(bowie.weapon, 'Нож Боуи');
+  assert.notEqual(bowie.finish, live.find((p) => p.id === pairs[3][1])!.finish);
+  let state = blind.transition(blind.emptyBlindSession, { type: 'start' }, pairs);
+  for (const [id] of pairs) {
+    state = blind.transition(state, { type: 'choose', id }, pairs);
+    state = blind.transition(state, { type: 'next' }, pairs);
+  }
+  assert.equal(state.step, 5);
+  const result = recommendBlindBundle(live, state.answers, '30000', pairs);
+  assert.ok(result.profile.chosen.includes(bowie.id));
+  assert.ok(result.items);
+});
 test('all duels use available, different finishes of the same weapon and have visual descriptions', () => {
   for (const pair of blindPairs) {
     const items = pair.map((id) => products.find((p) => p.id === id)!);

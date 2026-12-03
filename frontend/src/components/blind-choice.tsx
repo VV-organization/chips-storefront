@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type { Product } from '@/lib/types';
 import {
   blindPairs,
+  availableBlindPairs,
   emptyBlindSession,
   recommendBlindBundle,
   traitLabels,
@@ -20,6 +21,7 @@ import { Icon } from './icon';
 
 // Lives for this document only: client-side navigation keeps it, reload starts fresh.
 let sessionSnapshot = emptyBlindSession;
+let sessionRoster = '';
 const listeners = new Set<() => void>();
 function subscribe(notify: () => void) {
   listeners.add(notify);
@@ -27,29 +29,35 @@ function subscribe(notify: () => void) {
     listeners.delete(notify);
   };
 }
-function dispatch(action: BlindAction) {
-  sessionSnapshot = transition(sessionSnapshot, action);
+function updateSession(action: BlindAction, pairs: ReturnType<typeof availableBlindPairs>, roster: string) {
+  sessionSnapshot = transition(sessionRoster === roster ? sessionSnapshot : emptyBlindSession, action, pairs);
+  sessionRoster = roster;
   listeners.forEach((notify) => notify());
 }
-export function BlindChoice({ products }: { products: Product[] }) {
+export function BlindChoice({ products, covers }: { products: Product[]; covers: Product[] }) {
   const shop = useShop(),
     title = useRef<HTMLHeadingElement>(null);
+  const pairs = useMemo(() => availableBlindPairs(products), [products]);
+  const roster = JSON.stringify(pairs);
   const session = useSyncExternalStore(
     subscribe,
-    () => sessionSnapshot,
+    () => sessionRoster === roster ? sessionSnapshot : emptyBlindSession,
     () => emptyBlindSession,
   );
   const { step, answers, budget } = session;
   const available = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
-  const complete = step === blindPairs.length;
+  const complete = step === pairs.length;
   const recommendation = useMemo(
-    () => (complete ? recommendBlindBundle(products, answers, budget) : null),
-    [products, answers, budget, complete],
+    () => (complete ? recommendBlindBundle(products, answers, budget, pairs) : null),
+    [products, answers, budget, complete, pairs],
   );
   const bundle = recommendation?.items,
     purchase = bundle ? loadoutPurchaseState(bundle, shop.cart) : 'unavailable';
   const total = bundle ? sumPrices(bundle.map((p) => p.priceMinor)) : null;
-  const ready = blindPairs.every((pair) => pair.every((id) => available.has(id)));
+  const ready = pairs.length === blindPairs.length;
+  function dispatch(action: BlindAction) {
+    updateSession(action, pairs, roster);
+  }
   function navigate(type: 'back' | 'next' | 'start') {
     dispatch({ type });
     title.current?.focus();
@@ -84,7 +92,7 @@ export function BlindChoice({ products }: { products: Product[] }) {
       ) : (
         <>
           <div className="blind-track" aria-label="Этапы слепого выбора">
-            {blindPairs.map((_, i) => (
+            {pairs.map((_, i) => (
               <span
                 key={i}
                 className={`${answers[i] ? 'is-done' : ''} ${step === i ? 'is-current' : ''}`}
@@ -105,7 +113,7 @@ export function BlindChoice({ products }: { products: Product[] }) {
                 ? 'Что ты выберешь, не зная цены?'
                 : complete
                   ? 'Твой выбор. Без подсказок'
-                  : `Пара ${step + 1} из ${blindPairs.length}. Что ближе?`}
+                  : `Пара ${step + 1} из ${pairs.length}. Что ближе?`}
             </h3>
             <span className="micro-label">
               {step < 0 ? '~ 30 СЕКУНД' : complete ? 'НАЗВАНИЯ РАСКРЫТЫ' : 'ЦЕНЫ И НАЗВАНИЯ СКРЫТЫ'}
@@ -124,10 +132,10 @@ export function BlindChoice({ products }: { products: Product[] }) {
                 <span className="blind-mystery-caption">
                   ПОКРЫТИЕ СКРЫТО <i />
                 </span>
-                {['swap-f552ddd674fb', 'swap-ba19f94fd9cd', 'swap-35d1bd8ccb42'].map((skin, i) => (
-                  <div className={`blind-mystery-object blind-mystery-object-${i + 1}`} key={skin}>
+                {[covers[1], covers[0], covers[2]].map((skin, i) => skin && (
+                  <div className={`blind-mystery-object blind-mystery-object-${i + 1}`} key={skin.id}>
                     <Image
-                      src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/catalog-hd/${skin}.webp`}
+                      src={skin.imageUrl}
                       alt=""
                       width={1536}
                       height={1024}
@@ -151,7 +159,7 @@ export function BlindChoice({ products }: { products: Product[] }) {
           ) : !complete ? (
             <>
               <div className="blind-duel" role="group" aria-label={`Визуальная пара ${step + 1}`}>
-                {blindPairs[step].map((id, i) => {
+                {pairs[step].map((id, i) => {
                   const p = available.get(id)!;
                   const letter = i === 0 ? 'A' : 'B';
                   return (

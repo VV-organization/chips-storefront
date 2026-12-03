@@ -51,3 +51,20 @@ test('enabled guest sees both funding methods and can open Steam sign-in for a w
   await wallet.getByRole('button',{name:'Пополнить баланс',exact:true}).click();
   await expect(page.getByRole('dialog').getByRole('link',{name:'Войти через Steam'})).toBeVisible();
 });
+
+test('Steam amount and login align with each other and the adjacent Chips form', async ({page}) => {
+  await page.goto('/#topups');
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [1440, 1024, 768, 601, 390, 320]) {
+    await page.setViewportSize({width, height: 900});
+    const fields = await page.locator('#steam .money-input, #steam .steam-fields .text-input, #balance .money-input')
+      .evaluateAll(nodes => nodes.map(node => {
+        const {bottom, left, right} = node.getBoundingClientRect();
+        return {bottom, left, right};
+      }));
+    const [amount, login, chips] = fields;
+    expect(login.left, `Steam fields at ${width}px`).toBeGreaterThan(amount.right);
+    expect(Math.abs(amount.bottom - login.bottom)).toBeLessThan(1);
+    if (width > 600) expect(Math.abs(amount.bottom - chips.bottom)).toBeLessThan(1);
+  }
+});

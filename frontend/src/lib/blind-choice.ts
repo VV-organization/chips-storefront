@@ -96,8 +96,48 @@ export const blindPairs = [
   ['swap-522f63d89206', 'baron-8f472a56-a332-4c38-b386-68497a9b9046'],
   ['baron-2543db74-1727-4fe4-b923-decbc9dd9d1e', 'baron-4d87d012-3437-4ce8-8cdb-510b213f41d7'],
 ] as const;
-export function tasteProfile(answers: string[]) {
-  const chosen = answers.filter((id, index) => blindPairs[index]?.some((option) => option === id));
+type Duel = readonly [string, string];
+
+export function availableBlindPairs(products: Product[]): Duel[] {
+  const offers = products.filter((p) => visualTraits[p.id] && hasLiveOffer(p));
+  const byId = new Map(offers.map((p) => [p.id, p]));
+  const groups = new Map<string, Product[]>();
+  const weaponOf = (p: Product) => p.marketHashName?.split(' | ')[0].replace(/★|StatTrak™|Souvenir/g, '').trim() ?? p.weapon;
+  for (const p of offers) {
+    const weapon = weaponOf(p);
+    const pool = groups.get(weapon);
+    if (pool) pool.push(p);
+    else groups.set(weapon, [p]);
+  }
+  const reserved = new Set<string>(blindPairs.flat().filter((id) => byId.has(id)));
+  const pairs: Duel[] = [];
+  for (const [left, right] of blindPairs) {
+    const a = byId.get(left), b = byId.get(right);
+    if (a && b) { pairs.push([left, right]); continue; }
+    const kept = a ?? b;
+    if (kept) {
+      const partner = groups.get(weaponOf(kept))?.find((p) => !reserved.has(p.id) && p.finish !== kept.finish);
+      if (partner) {
+        reserved.add(partner.id);
+        pairs.push(a ? [a.id, partner.id] : [partner.id, kept.id]);
+        continue;
+      }
+    }
+    for (const group of groups.values()) {
+      const first = group.find((p) => !reserved.has(p.id));
+      const second = first && group.find((p) => !reserved.has(p.id) && p.finish !== first.finish);
+      if (!first || !second) continue;
+      reserved.add(first.id);
+      reserved.add(second.id);
+      pairs.push([first.id, second.id]);
+      break;
+    }
+  }
+  return pairs;
+}
+
+export function tasteProfile(answers: string[], pairs: readonly Duel[] = blindPairs) {
+  const chosen = answers.filter((id, index) => pairs[index]?.includes(id));
   const counts: Record<Trait, number> = { mono: 0, cool: 0, warm: 0, clean: 0, pattern: 0 };
   for (const id of chosen) {
     for (const trait of visualTraits[id]) counts[trait] += 1;
@@ -108,8 +148,8 @@ export function tasteProfile(answers: string[]) {
   return { chosen, counts, ranked };
 }
 
-export function recommendBlindBundle(products: Product[], answers: string[], amount: string) {
-  const profile = tasteProfile(answers);
+export function recommendBlindBundle(products: Product[], answers: string[], amount: string, pairs: readonly Duel[] = blindPairs) {
+  const profile = tasteProfile(answers, pairs);
   const budget = parseAmount(amount);
   const invalidBudget = budget === null || budget <= 0;
   const scores = new Map<string, number>();
@@ -141,8 +181,8 @@ export type BlindAction =
   | { type: 'choose'; id: string }
   | { type: 'budget'; value: string };
 
-export function transition(session: BlindSession, action: BlindAction): BlindSession {
-  const pair = blindPairs[session.step];
+export function transition(session: BlindSession, action: BlindAction, pairs: readonly Duel[] = blindPairs): BlindSession {
+  const pair = pairs[session.step];
   switch (action.type) {
     case 'start':
       return { ...emptyBlindSession, step: 0, budget: session.budget };

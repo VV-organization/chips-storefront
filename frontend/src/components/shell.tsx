@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { Icon } from './icon';
@@ -92,7 +93,12 @@ export function Footer() {
         <strong>ТОО «Taldemar»</strong>
         <span>БИН 261040033209 · Республика Казахстан</span>
         <span>Казахстан, город Алматы, Наурызбайский район, Микрорайон Абай, улица Алтын Орда, дом 6/7, кв. 5, почтовый индекс 050006</span>
+        <a href="mailto:support@chipsloot.com">support@chipsloot.com</a>
       </address>
+      <div className="footer-payments">
+        <Image src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/payments/mir.svg`} alt="Мир" width={60} height={18} />
+        <span><Image src={`${process.env.NEXT_PUBLIC_BASE_PATH ?? ''}/payments/sbp.svg`} alt="" width={18} height={22} />СБП</span>
+      </div>
       <div className="footer-bottom">
         <Link href="/" className="footer-logo">chips/</Link><span>© 2026 · 1 ₽ = 1,7 Chips</span><a href="#main">Наверх ↑</a>
       </div>

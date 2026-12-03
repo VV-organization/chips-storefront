@@ -22,7 +22,6 @@ export function Hero({ products }: { products: Product[] }) {
   const [selection, setSelection] = useState<string | null>(null);
   const object = useRef<HTMLSpanElement>(null);
   const current = products.find(product => product.id === selection) ?? products[0];
-  if (!current) return null;
 
   return (
     <section className="hero" aria-labelledby="hero-title">
@@ -40,7 +39,7 @@ export function Hero({ products }: { products: Product[] }) {
           <p><span>Находи своё. Собирай сочетания. Выходи в игру.</span></p>
           <Link className="button primary" href="/catalog">Выбрать скин <Icon name="diagonal" /></Link>
         </div>
-        <button className={`hero-object${current === products[0] ? ' hero-object-rifle' : ''}`}
+        {current && <><button className={`hero-object${current.categoryId === 'rifle' ? ' hero-object-rifle' : ''}`}
           onClick={() => setPreviewProduct(current)} aria-label={`Рассмотреть: ${current.name}`}>
           <span className="hero-object-parallax">
             <span className="hero-object-float" ref={object}>
@@ -64,6 +63,7 @@ export function Hero({ products }: { products: Product[] }) {
             ))}
           </div>
         </div>
+        </>}
         <div className="hero-bottom">
           <span>1 ₽ <b>↔</b> 1,7 Chips</span><Link href="#topups">Дальше — больше <span>↓</span></Link>
         </div>

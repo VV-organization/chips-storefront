@@ -7,7 +7,7 @@ import {
   savedCatalogPage,
   type CatalogApiProduct,
 } from '../src/lib/catalog-adapter.ts';
-import { curatedCatalog } from '../src/lib/catalog.ts';
+import { curatedCatalog, homeSelection } from '../src/lib/catalog.ts';
 import {
   legacyCategory,
   mergeReferenceOffer,
@@ -68,6 +68,21 @@ test('live price, wear and action are gated by backend offer state', () => {
     assert.equal(mapProduct(dto).availability, 'unavailable');
     assert.equal(mapProduct(dto).priceMinor, 0);
   }
+});
+test('home sections and covers only receive purchasable items when stock changes', () => {
+  const rifle = mapProduct(offer);
+  const pistol = { ...rifle, id: 'alternate-pistol', slug: 'pistol', categoryId: 'pistol' };
+  const knife = { ...rifle, id: 'alternate-knife', slug: 'knife', categoryId: 'knife' };
+  const stock = [
+    { ...pistol, id: 'swap-0a7a560b8522', availability: 'unavailable' as const },
+    { ...knife, id: 'swap-35d1bd8ccb42', priceMinor: 0 },
+    { ...rifle, id: 'swap-ba19f94fd9cd', priceRevision: '' },
+    pistol, rifle, knife,
+  ];
+  assert.deepEqual(homeSelection(stock).products, [pistol, rifle, knife]);
+  assert.deepEqual(homeSelection(stock).covers, [rifle, pistol, knife]);
+  assert.deepEqual(homeSelection([pistol]).covers, [pistol]);
+  assert.deepEqual(homeSelection([]), { products: [], covers: [] });
 });
 test('server query scopes games, translations, numeric ranges and pagination', () => {
   const query = catalogQuery(
