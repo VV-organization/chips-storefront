@@ -1,4 +1,4 @@
-import { admitMonitoringAttempt, isMonitoringOwner, recordMonitoringProviderStatus } from "./monitoring-top-up";
+import { isMonitoringMerchantOrder, isMonitoringOwner, monitoringMerchantPrefix, monitoringTopUpId, purgeMonitoringAttempts, scenarioOwners } from "./monitoring-top-up";
 import {QuotesService} from "../quotes/quotes.service";
 import {WALLET_TERMS_VERSION,STEAM_TERMS_VERSION,type PaymentTerms,type PaymentPurpose,type PaymentQuoteBinding} from "./payment-quote.types";
 import { topUpFiatMinor } from "../../common/money/chips";
@@ -825,23 +825,23 @@ export class PaymentsService {
     if (publicOrigin === undefined) throw new ServiceUnavailableException("payment provider public origin is not configured");
     if (this.config.arcoPay.apiKeyFile === undefined) throw new ServiceUnavailableException("payment provider secret key is not configured");
     if (this.config.arcoPay.publicKeyFile === undefined) throw new ServiceUnavailableException("payment provider webhook secret is not configured");
+    const monitoring = isMonitoringOwner(command.userId);
     const hash = requestHash(command);
     const {session: initial, ownsCreation} = await this.database.transaction(async (client) => {
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [`payment:${command.userId}`]);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [monitoring ? "monitoring:vv-admin:top-up" : `payment:${command.userId}`]);
       const existing = await this.findTopUpPayment(client, command.userId, command.idempotencyKey);
       if (existing !== null) {
         if (existing.request_hash !== hash) throw new ConflictException("Idempotency key is already used for different top-up terms");
         return {session:toDto(existing),ownsCreation:false};
       }
 
-      const monitoring = isMonitoringOwner(command.userId);
-      if (monitoring) await admitMonitoringAttempt(client, command.userId);
+      if (monitoring) await purgeMonitoringAttempts(client);
       const bound = await this.requirePaymentQuote(client, command, "wallet_topup");
       const fiatAmountMinor = fiatMinorForCoinMinor(command.coinAmountMinor);
       const inserted = await client.query<{ id: string }>(
         `
           INSERT INTO top_up_payments (
-            user_id,
+            id, user_id,
             idempotency_key,
             request_hash,
             provider,
@@ -853,7 +853,7 @@ export class PaymentsService {
             rate_coin_minor,
             metadata
           )
-          VALUES ($1, $2, $3, $4, 'provider_creation_pending', $5, $6, 'RUB', $7, $8, $9::jsonb)
+          VALUES (COALESCE($10::uuid, gen_random_uuid()), $1, $2, $3, $4, 'provider_creation_pending', $5, $6, 'RUB', $7, $8, $9::jsonb)
           RETURNING id
         `,
         [
@@ -873,6 +873,7 @@ export class PaymentsService {
             requestedPaymentMethods: this.config.arcoPay.paymentMethods ?? ["sbp"],
             environment: this.config.arcoPay.environment,
           }),
+          monitoring ? monitoringTopUpId(command.userId, command.idempotencyKey) : null,
         ],
       );
       const id = inserted.rows[0]?.id;
@@ -921,11 +922,11 @@ export class PaymentsService {
     let checkout: Awaited<ReturnType<ArcoPayClient["createHostedCheckout"]>>;
     try {
       checkout = await this.arcoPay.createHostedCheckout({
-        ...(isMonitoringOwner(command.userId) ? {} : await this.buyerDetails(command.userId)),
+        ...(monitoring ? {} : await this.buyerDetails(command.userId)),
         amountMinor: initial.fiatAmountMinor,
         cancelUrl: urls.cancelUrl,
         description: "Пополнение баланса Chips",
-        externalId: initial.id,
+        externalId: monitoring ? monitoringMerchantPrefix + initial.id : initial.id,
         failUrl: urls.failUrl,
         idempotencyKey: providerIdempotencyKey,
         metadata: {
@@ -936,7 +937,7 @@ export class PaymentsService {
       });
     } catch (error) {
       const errorCode = providerErrorCode(error);
-      const ambiguous = ambiguousCheckoutCreation(errorCode);
+      const ambiguous = !monitoring && ambiguousCheckoutCreation(errorCode);
       const terminalSession = await this.database.transaction(async (client) => {
         const failed = await client.query(
           `
@@ -990,8 +991,13 @@ export class PaymentsService {
 
     return this.database.transaction(async (client) => {
       const bound=await client.query<{provider_session_id:string|null}>('SELECT provider_session_id FROM top_up_payments WHERE id=$1 FOR UPDATE',[initial.id]);
+      if (monitoring && !bound.rowCount) {
+        // A newer run purged this fixture during dispatch. Its browser can
+        // still verify the provider's response without recreating local data.
+        return { ...initial, status: "checkout_pending", checkoutUrl: checkout.checkoutUrl };
+      }
       if(bound.rows[0]?.provider_session_id&&bound.rows[0].provider_session_id!==checkout.providerSessionId){
-        await client.query("UPDATE top_up_payments SET status=CASE WHEN status='paid' THEN status ELSE 'manual_review' END,metadata=metadata||'{\"providerIdentityMismatch\":true}'::jsonb WHERE id=$1",[initial.id]);
+        await client.query("UPDATE top_up_payments SET status=CASE WHEN $2 THEN 'failed' WHEN status='paid' THEN status ELSE 'manual_review' END,metadata=metadata||'{\"providerIdentityMismatch\":true}'::jsonb WHERE id=$1",[initial.id, monitoring]);
         const current=await this.findTopUpPayment(client,command.userId,command.idempotencyKey);if(!current)throw new Error('PAYMENT_NOT_FOUND');return toDto(current);
       }
       await client.query(
@@ -1274,6 +1280,8 @@ export class PaymentsService {
     let notified: ReturnType<typeof parseArcoPayPayment>;
     try { notified = parseArcoPayPayment(JSON.parse(command.rawBody.toString("utf8")), this.config.arcoPay.shopId ?? "", this.config.arcoPay.previousShop?.shopId); }
     catch { throw new BadRequestException("Payment notification is invalid"); }
+    // A verified technical callback never enters the customer ledger or event inbox.
+    if (isMonitoringMerchantOrder(notified.externalId)) return { status: "ignored" };
     let payment: Awaited<ReturnType<ArcoPayClient["getPayment"]>>;
     try { payment = await this.arcoPay.getPayment(notified.id, notified.shopId); }
     catch { throw new ServiceUnavailableException("Payment status confirmation is unavailable"); }
@@ -1309,20 +1317,22 @@ export class PaymentsService {
     // Never guess it from MerchantOrderId or replay create beyond provider deduplication.
     // Give an active HTTP request time to finish before marking it for review.
     for (const table of ["top_up_payments", "steam_refill_payments"] as const) {
+      const ownerFilter = table === "top_up_payments" ? "AND user_id <> ALL($4::text[])" : "";
+      const params = table === "top_up_payments" ? [TOP_UP_PROVIDER, limit, paymentId, Object.values(scenarioOwners)] : [TOP_UP_PROVIDER, limit, paymentId];
       await this.database.query(`UPDATE ${table}
         SET status='manual_review', metadata=metadata || '{"providerCreationAmbiguous":true}'::jsonb, updated_at=now()
-        WHERE id IN (SELECT id FROM ${table} WHERE provider=$1 AND status='provider_creation_pending'
+        WHERE id IN (SELECT id FROM ${table} WHERE provider=$1 ${ownerFilter} AND status='provider_creation_pending'
           AND provider_session_id IS NULL AND created_at < now() - interval '1 minute'
           AND ($3::uuid IS NULL OR id=$3) ORDER BY created_at,id LIMIT $2)
-        AND status='provider_creation_pending' AND provider_session_id IS NULL`, [TOP_UP_PROVIDER, limit, paymentId]);
+        AND status='provider_creation_pending' AND provider_session_id IS NULL`, params);
       // Expiry is a checkout deadline, not evidence that money was never received.
       // Keep these review cases in reconciliation until the provider resolves them.
       const aged = await this.database.query(`UPDATE ${table}
         SET status='manual_review', metadata=metadata || '{"paymentStatusUnresolved":true,"manualReviewReason":"payment_status_overdue"}'::jsonb, updated_at=now()
-        WHERE id IN (SELECT id FROM ${table} WHERE provider=$1 AND status='checkout_pending'
+        WHERE id IN (SELECT id FROM ${table} WHERE provider=$1 ${ownerFilter} AND status='checkout_pending'
           AND COALESCE(expires_at,created_at+interval '15 minutes') < now()-interval '5 minutes'
           AND ($3::uuid IS NULL OR id=$3) ORDER BY created_at,id LIMIT $2)
-        AND status='checkout_pending'`, [TOP_UP_PROVIDER, limit, paymentId]);
+        AND status='checkout_pending'`, params);
       overdue += aged.rowCount ?? 0;
     }
     // Share the batch across both products and rotate attempted orders, including
@@ -1332,7 +1342,7 @@ export class PaymentsService {
         WITH candidates AS (
           SELECT id, provider, created_at, 'top_up' AS kind
           FROM top_up_payments
-          WHERE provider = $1 AND provider_session_id IS NOT NULL
+          WHERE provider = $1 AND user_id <> ALL($4::text[]) AND provider_session_id IS NOT NULL
             AND (status IN ('checkout_pending', 'provider_creation_pending')
               OR (status = 'manual_review' AND (metadata->>'providerCreationAmbiguous' = 'true' OR metadata->>'paymentStatusUnresolved' = 'true')))
             AND ($3::uuid IS NULL OR id=$3)
@@ -1355,7 +1365,7 @@ export class PaymentsService {
           candidate.created_at ASC, candidate.id ASC, candidate.kind ASC
         LIMIT $2
       `,
-      [TOP_UP_PROVIDER, limit, paymentId],
+      [TOP_UP_PROVIDER, limit, paymentId, Object.values(scenarioOwners)],
     );
     const topUpIds = candidates.rows.filter(candidate => candidate.kind === "top_up").map(candidate => candidate.id);
     const steamRefillIds = candidates.rows.filter(candidate => candidate.kind === "steam_refill").map(candidate => candidate.id);
@@ -1686,10 +1696,7 @@ export class PaymentsService {
     topUpPayment: TopUpPaymentWebhookRow,
     providerStatus: string,
   ): Promise<"credited" | "failed" | "ignored" | "manual_review"> {
-    if (isMonitoringOwner(topUpPayment.user_id)) {
-      return recordMonitoringProviderStatus(client, topUpPayment.id, providerStatus,
-        isCapturedProviderStatus(providerStatus) || isManualReviewProviderStatus(providerStatus), isFailedProviderStatus(providerStatus));
-    }
+    if (isMonitoringOwner(topUpPayment.user_id)) return "ignored";
     if (isCapturedProviderStatus(providerStatus)) {
       if (topUpPayment.status !== "paid") {
         await this.wallet.creditUserWithClient(client, {

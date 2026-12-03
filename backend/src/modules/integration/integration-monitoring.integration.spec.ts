@@ -54,12 +54,14 @@ describe("VV Admin monitoring over the Chips HTTP API", () => {
       state: string;
     }>(
       "SELECT user_id AS owner, metadata->>'vvAdminRunId' AS run, status AS state FROM top_up_payments WHERE id=$1",
-      [command.externalId],
+      [command.externalId.replace(/^vv-probe-/, "")],
     );
     expect(rows[0]?.state).toBe("provider_creation_pending");
     expect(rows[0]?.owner).toMatch(/^synthetic:vv-admin:/);
     expect(rows[0]?.run).toMatch(/^[a-zA-Z0-9_-]+$/);
-    expect(command.idempotencyKey).toBe(command.externalId);
+    expect(command.idempotencyKey).toBe(
+      command.externalId.replace(/^vv-probe-/, ""),
+    );
     const id = randomUUID();
     return {
       providerSessionId: id,
@@ -244,14 +246,10 @@ describe("VV Admin monitoring over the Chips HTTP API", () => {
         responseBody<Handoff>(await call(method, "run", runId)).browserPayment
           .topUpId,
       ).toBe(topUpId);
-      expect(
-        responseBody<Partial<Handoff>>(await call(method, "run", randomUUID()))
-          .browserPayment,
-      ).toBeUndefined();
       expect(create.mock.calls.length - before).toBe(1);
       expect(create.mock.calls.at(-1)?.[0]).toMatchObject({
         amountMinor: 29412,
-        externalId: topUpId,
+        externalId: `vv-probe-${topUpId}`,
       });
       expect(create.mock.calls.at(-1)?.[0]?.buyerEmail).toBeUndefined();
       await call(method, "cleanup", randomUUID(), topUpId).expect(409);
@@ -261,177 +259,202 @@ describe("VV Admin monitoring over the Chips HTTP API", () => {
       ]);
       for (const ack of acknowledgements)
         expect(ack.body).toEqual({ topUpId, localCleanupStatus: "cancelled" });
+
+      const previous = await pool.query<{
+        provider_session_id: string;
+        provider_checkout_url: string | null;
+      }>(
+        "UPDATE top_up_payments SET expires_at=now()-interval '1 hour' WHERE id=$1 RETURNING provider_session_id,provider_checkout_url",
+        [topUpId],
+      );
+      expect(previous.rows[0]?.provider_checkout_url).toBeNull();
       expect(
-        (
-          await pool.query<{
-            status: string;
-            provider_checkout_url: string | null;
-          }>(
-            "SELECT status,provider_checkout_url FROM top_up_payments WHERE id=$1",
-            [topUpId],
-          )
-        ).rows[0],
-      ).toEqual({ status: "checkout_pending", provider_checkout_url: null });
-      expect(
-        responseBody<Handoff>(await call(method, "run", randomUUID())).error,
-      ).toBe("SCENARIO_PREVIOUS_ATTEMPT_UNRESOLVED");
-      expect(
-        responseBody<Partial<Handoff>>(await call(method, "run", runId))
-          .browserPayment,
-      ).toBeUndefined();
-      const row = (
-        await pool.query<{ provider_session_id: string }>(
-          "SELECT provider_session_id FROM top_up_payments WHERE id=$1",
-          [topUpId],
-        )
-      ).rows[0];
-      if (!row) throw new Error("Missing synthetic top-up");
-      getPayment.mockResolvedValueOnce({
-        id: row.provider_session_id,
-        externalId: topUpId,
-        amount: 29412,
-        currency: "RUB",
-        shopId: "23",
-        status: "captured",
-        metadata: { providerPaymentMethod: "sbp" },
-      });
-      if (method === "card") {
-        const result = await app
+        await app
           .get(PaymentsService)
-          .reconcilePendingTopUps({ paymentId: topUpId });
-        expect(result).toMatchObject({
-          checked: 1,
-          credited: 0,
-          manualReview: 1,
-          errors: 0,
-        });
-      } else {
-        const callback = JSON.stringify({
-          Response: { Success: true },
-          Order: {
-            OrderId: row.provider_session_id,
-            MerchantOrderId: topUpId,
-            ShopId: 23,
-            Amount: 29412,
-            Currency: "RUB",
-            Status: "IPS_ACCEPTED",
-            PaymentType: "IPS",
-          },
-        });
-        await http()
-          .post("/payments/webhooks/arco-pay")
-          .set("content-type", "application/json")
-          .set(
-            "Payment-Sign",
-            sign("RSA-SHA1", Buffer.from(callback), keys.privateKey).toString(
-              "base64",
-            ),
-          )
-          .send(callback)
-          .expect(200);
+          .reconcilePendingTopUps({ paymentId: topUpId }),
+      ).toMatchObject({ checked: 0, manualReview: 0 });
+      expect(
+        (
+          await pool.query("SELECT status FROM top_up_payments WHERE id=$1", [
+            topUpId,
+          ])
+        ).rows[0],
+      ).toEqual({ status: "checkout_pending" });
+
+      const next = responseBody<Handoff>(
+        await call(method, "run", randomUUID()).expect(200),
+      );
+      expect(next.error).toBe("BROWSER_PAYMENT_REQUIRED");
+      expect(next.browserPayment.topUpId).not.toBe(topUpId);
+      await call(method, "cleanup", runId, topUpId).expect(200);
+      const priorPayment = previous.rows[0];
+      if (!priorPayment) throw new Error("Missing test provider session");
+      const callback = JSON.stringify({
+        Response: { Success: true },
+        Order: {
+          OrderId: priorPayment.provider_session_id,
+          MerchantOrderId: `vv-probe-${topUpId}`,
+          ShopId: 23,
+          Amount: 29412,
+          Currency: "RUB",
+          Status: "IPS_ACCEPTED",
+          PaymentType: "IPS",
+        },
+      });
+      await http()
+        .post("/payments/webhooks/arco-pay")
+        .set("content-type", "application/json")
+        .set("Payment-Sign", "invalid")
+        .send(callback)
+        .expect(401);
+      await http()
+        .post("/payments/webhooks/arco-pay")
+        .set("content-type", "application/json")
+        .set(
+          "Payment-Sign",
+          sign("RSA-SHA1", Buffer.from(callback), keys.privateKey).toString(
+            "base64",
+          ),
+        )
+        .send(callback)
+        .expect(200);
+      for (const table of [
+        "payment_webhook_events",
+        "wallet_transactions",
+        "notification_outbox",
+      ]) {
+        expect(
+          (
+            await pool.query<{ n: number }>(
+              `SELECT count(*)::int AS n FROM ${table}`,
+            )
+          ).rows[0]?.n,
+        ).toBe(0);
       }
+      expect((await pool.query("SELECT id FROM top_up_payments")).rows).toEqual(
+        [{ id: next.browserPayment.topUpId }],
+      );
       expect(
         (
-          await pool.query<{ status: string }>(
-            "SELECT status FROM top_up_payments WHERE id=$1",
-            [topUpId],
+          await pool.query(
+            "SELECT top_up_payment_id FROM payment_provider_attempts",
           )
-        ).rows[0]?.status,
-      ).toBe("manual_review");
-      expect(
-        (
-          await pool.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM wallet_transactions",
-          )
-        ).rows[0]?.n,
-      ).toBe(0);
-      expect(
-        (
-          await pool.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM notification_outbox",
-          )
-        ).rows[0]?.n,
-      ).toBe(0);
-      await call(method, "cleanup", runId, topUpId).expect(409);
+        ).rows,
+      ).toEqual([{ top_up_payment_id: next.browserPayment.topUpId }]);
+      expect(getPayment).not.toHaveBeenCalled();
     },
   );
 
-  it("allows another check only after reconciliation confirms the prior provider invoice expired", async () => {
-    const runId = randomUUID();
-    const response = responseBody<Handoff>(
-      await call("card", "run", runId).expect(200),
-    );
-    const { topUpId } = response.browserPayment;
-    await call("card", "cleanup", runId, topUpId).expect(200);
-    const previous = await pool.query<{ provider_session_id: string }>(
-      "SELECT provider_session_id FROM top_up_payments WHERE id=$1",
-      [topUpId],
-    );
-    const providerId = previous.rows[0]?.provider_session_id;
-    expect(providerId).toBeTruthy();
-    getPayment.mockResolvedValueOnce({
-      id: providerId,
-      externalId: topUpId,
-      amount: 29412,
-      currency: "RUB",
-      shopId: "23",
-      status: "expired",
-      metadata: {},
-    });
-    expect(
-      await app
-        .get(PaymentsService)
-        .reconcilePendingTopUps({ paymentId: topUpId }),
-    ).toMatchObject({ checked: 1, failed: 1, credited: 0 });
+  it("removes all previous technical payments, attempts and events across methods, preserving customer data", async () => {
+    const ids = [randomUUID(), randomUUID(), randomUUID()];
+    for (const [i, owner] of [
+      "synthetic:vv-admin:card",
+      "synthetic:vv-admin:sbp",
+      "customer",
+    ].entries()) {
+      await pool.query(
+        `INSERT INTO top_up_payments (id,user_id,idempotency_key,request_hash,provider,status,coin_amount_minor,fiat_amount_minor,fiat_currency,rate_fiat_minor,rate_coin_minor,metadata)
+        VALUES ($1,$2,'prior','hash','arco_pay','manual_review',50000,29412,'RUB',100,170,'{"vvAdminRunId":"prior"}')`,
+        [ids[i], owner],
+      );
+      await pool.query(
+        `INSERT INTO payment_provider_attempts(top_up_payment_id,provider,idempotency_key,status,request_hash)
+        VALUES($1,'arco_pay',$2,'failed','hash'),($1,'arco_pay',$3,'failed','hash')`,
+        [ids[i], `create:${i}`, `reconcile:${i}`],
+      );
+      await pool.query(
+        `INSERT INTO payment_webhook_events(provider,provider_event_id,status,signature_status,payload_snapshot)
+        VALUES('arco_pay',$1,'processed','verified',jsonb_build_object('merchantOrderId',$2::text))`,
+        [`event-${i}`, ids[i]],
+      );
+    }
     const next = responseBody<Handoff>(
       await call("card", "run", randomUUID()).expect(200),
     );
     expect(next.error).toBe("BROWSER_PAYMENT_REQUIRED");
-    expect(next.browserPayment.topUpId).not.toBe(topUpId);
+    expect(
+      (
+        await pool.query(
+          "SELECT id FROM top_up_payments WHERE id=ANY($1::uuid[])",
+          [ids],
+        )
+      ).rows,
+    ).toEqual([{ id: ids[2] }]);
+    expect(
+      (
+        await pool.query(
+          "SELECT top_up_payment_id FROM payment_provider_attempts WHERE top_up_payment_id=ANY($1::uuid[])",
+          [ids],
+        )
+      ).rows,
+    ).toEqual([{ top_up_payment_id: ids[2] }, { top_up_payment_id: ids[2] }]);
+    expect(
+      (await pool.query("SELECT provider_event_id FROM payment_webhook_events"))
+        .rows,
+    ).toEqual([{ provider_event_id: "event-2" }]);
   });
 
-  it("admits a single concurrent provider attempt and blocks an ambiguous result", async () => {
+  it("starts a fresh run after an ambiguous provider response", async () => {
+    create.mockRejectedValueOnce(new Error("Uncertain provider response"));
+    expect(
+      responseBody<Handoff>(await call("card", "run", randomUUID()).expect(200))
+        .error,
+    ).toBe("SCENARIO_PAYMENT_PREPARATION_FAILED");
+    expect(
+      (await pool.query("SELECT status FROM top_up_payments")).rows,
+    ).toEqual([{ status: "failed" }]);
+    expect(
+      responseBody<Handoff>(await call("sbp", "run", randomUUID()).expect(200))
+        .error,
+    ).toBe("BROWSER_PAYMENT_REQUIRED");
+    expect(
+      (await pool.query("SELECT user_id FROM top_up_payments")).rows,
+    ).toEqual([{ user_id: "synthetic:vv-admin:sbp" }]);
+  });
+
+  it("lets overlapping browsers finish while retaining only the latest local attempt", async () => {
     let dispatch!: () => void;
     let release!: () => void;
     const dispatched = new Promise<void>((resolve) => {
       dispatch = resolve;
     });
-    const response = new Promise<void>((resolve) => {
+    const resume = new Promise<void>((resolve) => {
       release = resolve;
     });
     create.mockImplementationOnce(async () => {
       dispatch();
-      await response;
-      throw new Error("Uncertain provider response");
+      await resume;
+      const id = randomUUID();
+      return {
+        providerSessionId: id,
+        checkoutUrl: `https://payment.clickit.team/${id}`,
+      };
     });
-    const run = randomUUID();
-    const first = call("card", "run", run).then((result) => result);
+    const firstId = randomUUID();
+    const first = call("card", "run", firstId).then((result) =>
+      responseBody<Handoff>(result),
+    );
     await dispatched;
+    let latest: Handoff;
     try {
       expect(
-        responseBody<Partial<Handoff>>(await call("card", "run", run))
+        responseBody<Partial<Handoff>>(await call("card", "run", firstId))
           .browserPayment,
       ).toBeUndefined();
-      expect(
-        responseBody<Handoff>(await call("card", "run", randomUUID())).error,
-      ).toBe("SCENARIO_PREVIOUS_ATTEMPT_UNRESOLVED");
+      latest = responseBody<Handoff>(
+        await call("sbp", "run", randomUUID()).expect(200),
+      );
     } finally {
       release();
     }
-    expect(responseBody<Handoff>(await first).error).toBe(
-      "SCENARIO_PAYMENT_PREPARATION_FAILED",
+    const old = await first;
+    expect(old.error).toBe("BROWSER_PAYMENT_REQUIRED");
+    expect(latest.error).toBe("BROWSER_PAYMENT_REQUIRED");
+    await call("card", "cleanup", firstId, old.browserPayment.topUpId).expect(
+      200,
     );
-    const saved = await pool.query<{ id: string; status: string }>(
-      "SELECT id,status FROM top_up_payments WHERE metadata->>'vvAdminRunId'=$1",
-      [run],
-    );
-    expect(saved.rows[0]?.status).toBe("manual_review");
-    const retry = responseBody<Handoff>(
-      await call("card", "run", randomUUID()).expect(200),
-    );
-    expect(retry).toMatchObject({
-      error: "SCENARIO_PREVIOUS_ATTEMPT_UNRESOLVED",
-      syntheticEntities: [{ externalId: saved.rows[0]?.id }],
-    });
+    expect((await pool.query("SELECT id FROM top_up_payments")).rows).toEqual([
+      { id: latest.browserPayment.topUpId },
+    ]);
   });
 });

@@ -6,7 +6,6 @@ import { commerceCapabilities } from "../../config/commerce-capabilities";
 import { integrationSettings } from "../../config/integration-config";
 import {
   cleanupMonitoringAttempt,
-  MonitoringAttemptNeedsReview,
   scenarioOwners,
   type ScenarioMethod,
 } from "../payments/monitoring-top-up";
@@ -141,14 +140,7 @@ export class MonitoringScenariosService {
           topUpId: payment.id,
         },
       };
-    } catch (error) {
-      if (error instanceof MonitoringAttemptNeedsReview) {
-        return down(
-          "SCENARIO_PREVIOUS_ATTEMPT_UNRESOLVED",
-          "Предыдущий тестовый счёт требует сверки",
-          error.topUpId,
-        );
-      }
+    } catch {
       const retained = await this.database
         .query<{ id: string }>(
           `
