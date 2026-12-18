@@ -92,9 +92,11 @@ export function Footer() {
         ))}
       </nav>
       <address className="footer-company" aria-label="Реквизиты компании">
-        <strong>ТОО «Taldemar»</strong>
-        <span>БИН 261040033209 · Республика Казахстан</span>
-        <span>Казахстан, город Алматы, Наурызбайский район, Микрорайон Абай, улица Алтын Орда, дом 6/7, кв. 5, почтовый индекс 050006</span>
+        <strong>Товарищество с ограниченной ответственностью &quot;Demerant&quot;</strong>
+        <span>Организационно-правовая форма: Товарищество с ограниченной ответственностью</span>
+        <span>БИН: 261040033050</span>
+        <span>Юрисдикция регистрации: Республика Казахстан</span>
+        <span>Юридический адрес: Казахстан, город Алматы, Наурызбайский район, Микрорайон Абай, улица Алтын Орда, дом 6/7, кв. 5, почтовый индекс 050006</span>
         <a href="mailto:support@chipsloot.com">support@chipsloot.com</a>
       </address>
       <div className="footer-payments">
